@@ -199,6 +199,38 @@ describe('Renewing a sign-in', () => {
     const dead = await read({ ...answers, token: () => json({ error: 'invalid_grant' }, 400) });
     expect(dead.result).toMatchObject({ reason: 'auth-failed', status: 'expired' });
   });
+
+  it('renews it too when only the quota service refuses it', async () => {
+    const forRenewed = (init: RequestInit | undefined, body: unknown) =>
+      new Headers(init?.headers).get('Authorization') === 'Bearer renewed'
+        ? json(body)
+        : json({}, 401);
+    for (const loadCodeAssist of [() => json({}, 503), () => json(CODE_ASSIST)]) {
+      const { result } = await read({
+        loadCodeAssist,
+        retrieveUserQuotaSummary: (init) => forRenewed(init, CLAUDE_ONLY),
+        retrieveUserQuota: (init) => forRenewed(init, { buckets: [] }),
+        token: () => json({ access_token: 'renewed', expires_in: 3600 }),
+      });
+      expect(result).toMatchObject({ ok: true, status: 'valid' });
+    }
+  });
+
+  it('does not call a sign-in expired that Google has just renewed', async () => {
+    for (const target of [account(), expired]) {
+      const { result, calls } = await read(
+        {
+          loadCodeAssist: () => json(CODE_ASSIST),
+          retrieveUserQuotaSummary: () => json({}, 401),
+          token: () => json({ access_token: 'renewed', expires_in: 3600 }),
+        },
+        target
+      );
+      expect(result).toMatchObject({ ok: false, reason: 'quota-unavailable' });
+      expect(result.status).toBeUndefined();
+      expect(calls.filter((name) => name === 'token')).toHaveLength(1);
+    }
+  });
 });
 
 describe('Saving a reading', () => {

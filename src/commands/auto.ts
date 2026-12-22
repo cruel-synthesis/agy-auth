@@ -7,7 +7,7 @@ import {
   chooseBestAccount,
 } from '../core/best-account.js';
 import { CliError } from '../core/errors.js';
-import { saveLiveSession } from '../core/keychain-import.js';
+import { followLiveSession, saveLiveSession } from '../core/keychain-import.js';
 import { RegistryManager } from '../core/registry.js';
 import { Switcher } from '../core/switcher.js';
 import { formatAccountShort, NO_ACCOUNTS, printJsonResult } from '../ui/format.js';
@@ -223,6 +223,20 @@ function explain(best: AccountScore, nowMs: number, basis: ChoiceBasis): string 
   return `${percent(weekly.remaining)} of its weekly limit is unspent${expires} - the quota most likely to go to waste.`;
 }
 
+/**
+ * The account Antigravity is really on, which the user may have changed there.
+ * Null when it is on one that is not saved. If its store cannot be read, the
+ * last switch is the best answer, and a switch reports the problem itself.
+ */
+function accountInUse(registry: RegistryManager): string | null {
+  try {
+    if (followLiveSession(registry) === 'unsaved') return null;
+  } catch {
+    // Fall through to the registry.
+  }
+  return registry.getRegistry().activeAccountId;
+}
+
 export async function autoCommand(options: AutoOptions = {}): Promise<void> {
   const registry = new RegistryManager();
   const accounts = registry.getAccounts();
@@ -237,11 +251,13 @@ export async function autoCommand(options: AutoOptions = {}): Promise<void> {
   // Re-read: the choice must be made on the readings just written, not the ones
   // loaded before the refresh. An account that could not be read has none, and
   // its old reading must not stand in for one.
+  const activeId = accountInUse(registry);
   const fresh = registry.getRegistry();
-  const activeId = fresh.activeAccountId;
   const nowMs = Date.now();
   const choice = chooseBestAccount(
-    fresh.accounts.map((a) => withCurrentUsage(a, usage)),
+    fresh.accounts
+      .filter((a) => accounts.some(({ id }) => id === a.id))
+      .map((a) => withCurrentUsage(a, usage)),
     activeId,
     nowMs
   );
@@ -277,7 +293,10 @@ export async function autoCommand(options: AutoOptions = {}): Promise<void> {
 
   const switched = choice.shouldSwitch && !options.dryRun;
   const unsaved = switched
-    ? await saveLiveSession(registry, options.quotaOptions?.fetchFn)
+    ? await saveLiveSession(registry, {
+        offline: options.offline,
+        fetchFn: options.quotaOptions?.fetchFn,
+      })
     : undefined;
   const result = switched ? Switcher.switchAccount(choice.best.account) : undefined;
   const warnings = [...refreshWarnings, ...(unsaved ? [unsaved] : []), ...(result?.warnings ?? [])];

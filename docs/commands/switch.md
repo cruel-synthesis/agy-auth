@@ -20,12 +20,15 @@ Options:
 
 With no query, `switch` reads live plan and quota for every OAuth account, then
 opens the picker. Move with the arrow keys, or type a number or part of a name.
-With a query or `-`, it switches at once and reads no quota.
+With `-`, or a query that matches one account, it switches at once and reads no
+quota. A query that matches several opens the picker for those accounts.
 
 A switch replaces Antigravity's signed-in session. If Antigravity holds a sign-in
 that agy-auth has not saved, agy-auth asks Google whose it is and saves it first.
-If that fails, the switch still goes ahead and warns that the old sign-in was not
-saved. In Antigravity's settings it
+If that account is saved already and its saved sign-in still works, that one is
+kept. If Google cannot be reached, or with `--offline`, the switch stops and
+changes nothing. If Google no longer accepts the old sign-in, there is nothing to
+save: the switch goes ahead with a warning. In Antigravity's settings it
 writes only the account's own Google Cloud project and location, and a model if
 one was saved with `model set`; every other setting stays as it is and is shared
 by all accounts.

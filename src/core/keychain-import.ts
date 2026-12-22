@@ -4,7 +4,7 @@ import { Discovery } from './discovery.js';
 import { CliError, errorMessage, UsageError } from './errors.js';
 import { ANTIGRAVITY_OAUTH_CLIENT, reusableRefreshToken } from './oauth-config.js';
 import { RegistryManager } from './registry.js';
-import { renewAccessToken } from './renew-token.js';
+import { renewAccessToken, type StoredToken } from './renew-token.js';
 import { type Account, type KeychainPayload, needsSignIn } from './types.js';
 
 interface ImportKeychainOAuthOptions {
@@ -15,8 +15,8 @@ interface ImportKeychainOAuthOptions {
   model?: string;
   fetchFn?: typeof fetch;
   registry?: RegistryManager;
-  /** Leave an account that already has a working sign-in as it is. */
-  onlyIfNeeded?: boolean;
+  /** Keep the sign-in the account already has, if it still works. */
+  keepWorking?: boolean;
 }
 
 export type ImportKeychainOAuthResult =
@@ -90,6 +90,32 @@ async function fetchGoogleIdentity(
 }
 
 /**
+ * Ask Google whose sign-in this is, renewing its access token if need be. That
+ * token lasts about an hour, so a refused one is the ordinary state of a session
+ * at rest: only a refusal to renew it means the sign-in is dead.
+ */
+async function identify(
+  token: StoredToken,
+  fetchFn: typeof fetch
+): Promise<{ identity: GoogleIdentityOutcome; token: StoredToken }> {
+  const identity: GoogleIdentityOutcome = token.access_token
+    ? await fetchGoogleIdentity(token.access_token, fetchFn)
+    : { kind: 'unavailable', reason: 'the session carries no access token' };
+  if (identity.kind !== 'rejected') return { identity, token };
+
+  const renewed = await renewAccessToken(token, ANTIGRAVITY_OAUTH_CLIENT, {
+    fetchFn,
+    timeoutMs: 8000,
+  });
+  if (renewed === 'unreachable') {
+    const reason = 'the sign-in could not be renewed right now';
+    return { identity: { kind: 'unavailable', reason }, token };
+  }
+  if (!renewed) return { identity, token };
+  return { identity: await fetchGoogleIdentity(renewed.access_token, fetchFn), token: renewed };
+}
+
+/**
  * Imports an active Antigravity session from the composite token store into the local registry.
  * Safely preserves existing refresh tokens and stable metadata without mutating external state.
  */
@@ -122,24 +148,7 @@ export async function importKeychainOAuth(
   const payload = tokenState.payload;
   const fetchFn = options.fetchFn || fetch;
 
-  // An access token lasts about an hour, so a refused one is the ordinary state
-  // of a session at rest. Only a refusal to renew it means the sign-in is dead.
-  let token = payload.token;
-  let identity: GoogleIdentityOutcome = token.access_token
-    ? await fetchGoogleIdentity(token.access_token, fetchFn)
-    : { kind: 'unavailable', reason: 'the session carries no access token' };
-  if (identity.kind === 'rejected') {
-    const renewed = await renewAccessToken(token, ANTIGRAVITY_OAUTH_CLIENT, {
-      fetchFn,
-      timeoutMs: 8000,
-    });
-    if (renewed === 'unreachable') {
-      identity = { kind: 'unavailable', reason: 'the sign-in could not be renewed right now' };
-    } else if (renewed) {
-      token = renewed;
-      identity = await fetchGoogleIdentity(token.access_token, fetchFn);
-    }
-  }
+  let { identity, token } = await identify(payload.token, fetchFn);
 
   if (identity.kind === 'rejected') {
     throw new CliError(
@@ -183,10 +192,6 @@ export async function importKeychainOAuth(
     isVerified = true;
   }
 
-  const settings = Discovery.readAntigravitySettings();
-  const defaultProject = settings?.gcp?.project;
-  const defaultLocation = settings?.gcp?.location;
-
   if (!finalEmail) {
     return {
       status: 'needs_email',
@@ -200,15 +205,36 @@ export async function importKeychainOAuth(
     (a) => a.authType === 'oauth' && a.email.toLowerCase() === finalEmail.toLowerCase()
   );
 
-  if (options.onlyIfNeeded && existing && !needsSignIn(existing)) {
-    return {
-      status: 'success',
-      account: existing,
-      isNew: false,
-      derivedEmail: isDerived,
-      verifiedEmail: isVerified,
-    };
+  // Two sign-ins for one account: the saved one may be the newer, from `login`,
+  // so it stays for as long as it works.
+  const saved = existing?.credentials?.keychainPayload?.token;
+  if (options.keepWorking && existing && saved && !needsSignIn(existing)) {
+    if (existing.credentialSource === 'custom-client') {
+      return {
+        status: 'success',
+        account: existing,
+        isNew: false,
+        derivedEmail: isDerived,
+        verifiedEmail: isVerified,
+      };
+    }
+    const check = await identify(saved, fetchFn);
+    if (
+      check.identity.kind === 'verified' &&
+      check.identity.email.toLowerCase() === finalEmail.toLowerCase()
+    ) {
+      token = check.token;
+    }
   }
+
+  // Antigravity's settings may still name the project a switch wrote there for
+  // the account used before this one.
+  const gcp = Discovery.readAntigravitySettings()?.gcp;
+  const inherited = accounts.some(
+    (a) => a.id !== existing?.id && a.gcpProject && a.gcpProject === gcp?.project
+  );
+  const defaultProject = inherited ? undefined : gcp?.project;
+  const defaultLocation = inherited ? undefined : gcp?.location;
 
   // A native session is always Antigravity's own client.
   const refreshToken =
@@ -297,41 +323,70 @@ export async function importKeychainOAuth(
 }
 
 /**
- * Save the sign-in Antigravity holds before a switch overwrites it.
- *
- * The user may have signed in to another account inside Antigravity, and that
- * copy is then the only one. A session agy-auth already has costs no request.
- * Either way the account it belongs to becomes the one in use, so `switch -`
- * returns to where Antigravity really was. Returns a warning when the session
- * could not be saved.
+ * Make the account Antigravity is signed in to the one in use. The user may have
+ * changed it there. Local only. Returns 'unsaved' when Antigravity holds a
+ * sign-in that agy-auth does not have.
  */
-export async function saveLiveSession(
-  registry: RegistryManager,
-  fetchFn?: typeof fetch
-): Promise<string | undefined> {
+export function followLiveSession(registry: RegistryManager): 'none' | 'saved' | 'unsaved' {
   const live = readAntigravityToken().payload?.token;
-  if (!live) return undefined;
+  const secret = live && (live.refresh_token || live.access_token);
+  if (!secret) return 'none';
 
   const owner = registry.getAccounts().find((account) => {
     const saved = account.credentials?.keychainPayload?.token;
-    return (
-      saved !== undefined &&
-      (saved.refresh_token || saved.access_token) === (live.refresh_token || live.access_token)
-    );
+    return saved && (saved.refresh_token || saved.access_token) === secret;
   });
-  if (owner) {
-    registry.setActiveAccount(owner.id);
-    return undefined;
+  if (!owner) return 'unsaved';
+  activateGoogleAccount(registry, owner.id);
+  return 'saved';
+}
+
+/** An API key in use stays in use: Antigravity's sign-in is then only left over. */
+function activateGoogleAccount(registry: RegistryManager, id: string): void {
+  const active = registry.getActiveAccount();
+  if (!active || active.authType === 'oauth') registry.setActiveAccount(id);
+}
+
+/**
+ * Save the sign-in Antigravity holds before a switch overwrites it, because that
+ * copy may be the only one. A session agy-auth already has costs no request.
+ *
+ * Throws when Google cannot be asked whose it is: going on would lose it.
+ * Returns a warning when it was not worth saving.
+ */
+export async function saveLiveSession(
+  registry: RegistryManager,
+  options: { offline?: boolean; fetchFn?: typeof fetch } = {}
+): Promise<string | undefined> {
+  if (followLiveSession(registry) !== 'unsaved') return undefined;
+
+  const unsaved = (advice: string) =>
+    new CliError(
+      `Antigravity is signed in to an account that agy-auth has not saved. ${advice} Nothing was changed.`,
+      'unsaved_session'
+    );
+  if (options.offline) {
+    throw unsaved('Run the command without --offline so that it can be saved first.');
   }
 
   try {
-    const result = await importKeychainOAuth({ registry, fetchFn, onlyIfNeeded: true });
+    const result = await importKeychainOAuth({
+      registry,
+      fetchFn: options.fetchFn,
+      keepWorking: true,
+    });
     if (result.status === 'success') {
-      registry.setActiveAccount(result.account.id);
+      activateGoogleAccount(registry, result.account.id);
       return undefined;
     }
+    if (result.reason === 'unavailable') {
+      throw unsaved(
+        'Google could not be reached to save it first. Try again, or run `agy-auth add --email <address>` to save it yourself.'
+      );
+    }
   } catch (error: unknown) {
-    if (!(error instanceof CliError)) throw error;
+    if (!(error instanceof CliError) || error.code !== 'session_rejected') throw error;
+    return 'Google no longer accepts the sign-in Antigravity was using, so it was not saved.';
   }
-  return 'Could not save the sign-in Antigravity was using, because Google did not confirm which account it belongs to. Sign in to that account again to use it.';
+  return 'The sign-in Antigravity was using was not saved, because Google has not verified its email address.';
 }

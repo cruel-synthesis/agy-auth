@@ -21,7 +21,7 @@
 
    - Hosts contacted: `daily-cloudcode-pa.googleapis.com` and `cloudcode-pa.googleapis.com`.
    - Contracts used: `v1internal:retrieveUserQuotaSummary`, `v1internal:loadCodeAssist`, `v1internal:retrieveUserQuota`.
-   - What is sent: your OAuth access token as a `Bearer` header, Antigravity's own user agent (and, for `loadCodeAssist`, `ideType: ANTIGRAVITY`), because these endpoints answer only Antigravity, and, for `retrieveUserQuota`, the GCP project ID associated with the account. These requests do not include local filenames, hostnames, or registry contents. Token renewal identifies itself as `agy-auth/<version>`.
+   - What is sent: your OAuth access token as a `Bearer` header, Antigravity's own user agent (and, for `loadCodeAssist`, `ideType: ANTIGRAVITY`), because these endpoints answer only Antigravity, and, for `retrieveUserQuotaSummary` and `retrieveUserQuota`, the GCP project ID associated with the account. These requests do not include local filenames, hostnames, or registry contents. Token renewal identifies itself as `agy-auth/<version>`.
    - Token refresh and browser OAuth login contact `accounts.google.com`, `oauth2.googleapis.com`, and `www.googleapis.com`, using Antigravity's client unless `AGY_OAUTH_CLIENT_ID` names your own. Antigravity session import contacts `www.googleapis.com` to verify the account email.
 
    `agy-auth` embeds the OAuth client ID and secret published in Antigravity's own binary, because Google's individual tier answers that client and refuses others. An installed application cannot keep a secret (RFC 8252 section 8.5), so that pair identifies the application, never you. See [SECURITY.md](./SECURITY.md#network-boundary).
@@ -51,14 +51,14 @@
    | `agy-auth login` | Browser sign-in contacts Google's OAuth, token, and userinfo endpoints. |
    | `agy-auth add` | Contacts Google userinfo to confirm which account Antigravity is signed in to. If the session ran out, it is renewed first through Google's token endpoint. Adding an API key, service account, or ADC makes no request. |
    | `agy-auth list`, `agy-auth auto` | Reads live plan and quota for **every saved OAuth account** (at most 8 accounts at a time). |
-   | `agy-auth switch`, `agy-auth details`, `agy-auth remove` without an account | Opens a picker, which reads live plan and quota for **every saved OAuth account** first. |
+   | `agy-auth switch`, `agy-auth details`, `agy-auth remove` without an account | Opens a picker, which reads live plan and quota for **every saved OAuth account** first. A name that matches several accounts opens a picker for those accounts. |
    | `agy-auth current`, `agy-auth details <account>` | Reads live plan and quota for that OAuth account. |
-   | `agy-auth switch <account>`, `agy-auth -` | No quota request. If Antigravity holds a sign-in that `agy-auth` has not saved, contacts Google userinfo (and the token endpoint, if the sign-in ran out) to save it before the switch replaces it. `agy-auth auto` does the same when it switches. |
+   | `agy-auth switch <account>`, `agy-auth -` | No quota request. If Antigravity holds a sign-in that `agy-auth` has not saved, contacts Google userinfo (and the token endpoint, if the sign-in ran out) to save it before the switch replaces it. If Google cannot be reached, the switch stops. `agy-auth auto` does the same when it switches. |
    | `agy-auth doctor` | Optional reachability probe; suppressed with `--offline`. |
    | `agy-auth update` | Asks `registry.npmjs.org` for the latest version number, then runs `brew upgrade` or `npm install --global` when one is newer. `--check` and `--json` never install. |
    | every other command | No network request. |
 
-   - With `--offline`, `list`, `current`, `details`, `auto`, and the pickers show saved readings and make no quota request.
+   - With `--offline`, `list`, `current`, `details`, `auto`, and the pickers show saved readings, and no command makes a request. If a switch would have to save Antigravity's sign-in first, it stops instead.
    - Non-OAuth accounts (API key, service account, ADC) are never quota-probed.
    - A failed reading is non-fatal: `agy-auth` prints one warning and shows the reason in place of the numbers.
 

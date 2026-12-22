@@ -437,6 +437,15 @@ export function summarizeQuotaRefresh(
   };
 }
 
+interface UsageReading {
+  info: CodeAssistInfo;
+  summary: PostOutcome;
+  quota: PostOutcome;
+  rateLimit?: RateLimitSnapshot;
+  /** The access token was not accepted, and nothing could be read with it. */
+  refused: boolean;
+}
+
 export class QuotaClient {
   private static async post(
     url: string,
@@ -601,6 +610,52 @@ export class QuotaClient {
     return nowMs >= expiryMs - TOKEN_REFRESH_BUFFER_SECONDS * 1000;
   }
 
+  /** Ask for the plan, the project and every usage window with one access token. */
+  private static async readUsage(
+    accessToken: string,
+    savedProject: string | undefined,
+    ctx: RequestContext
+  ): Promise<UsageReading> {
+    // loadCodeAssist first: it is the only call that names the project, both
+    // quota contracts want one, and it carries the plan - so a reading that
+    // finds no buckets still reports the tier instead of leaving it blank.
+    const info = await this.loadCodeAssist(accessToken, ctx);
+    const none: PostOutcome = { kind: 'transport' };
+    if (info.outcome === 'auth') return { info, summary: none, quota: none, refused: true };
+    const projectId = info.project ?? savedProject;
+
+    // Contract A: one round trip, and the only one reporting the 5-hour and
+    // weekly windows the table shows.
+    const summary = await this.postFirst(
+      QUOTA_SUMMARY_ENDPOINTS,
+      projectId ? { project: projectId } : {},
+      accessToken,
+      ctx
+    );
+    let rateLimit =
+      summary.kind === 'ok' ? buildSnapshot(collectFromSummary(summary.data)) : undefined;
+
+    // Contract B: per-model buckets, for any family the summary leaves out. The
+    // summary names its windows, so what it does report is never replaced.
+    let quota: PostOutcome = none;
+    const settled = summary.kind !== 'ok' && summary.kind !== 'transport';
+    if (projectId && !settled && !(rateLimit?.gemini && rateLimit.claude)) {
+      quota = await this.postFirst(
+        RETRIEVE_USER_QUOTA_ENDPOINTS,
+        { project: projectId },
+        accessToken,
+        ctx
+      );
+      if (quota.kind === 'ok') {
+        const buckets = buildSnapshot(collectFromBuckets(quota.data, ctx.now()));
+        if (buckets) rateLimit = { ...buckets, ...rateLimit };
+      }
+    }
+
+    const refused = !rateLimit && (summary.kind === 'auth' || quota.kind === 'auth');
+    return { info, summary, quota, rateLimit, refused };
+  }
+
   /**
    * Refresh live plan and quota for one account under a single bounded deadline.
    * Never mutates the account: the caller applies the returned state through the
@@ -663,11 +718,9 @@ export class QuotaClient {
       // Otherwise the stored token still has life in it; carry on with it.
     }
 
-    // loadCodeAssist first: it is the only call that names the project, both
-    // quota contracts want one, and it carries the plan - so a reading that
-    // finds no buckets still reports the tier instead of leaving it blank.
-    let info = await this.loadCodeAssist(accessToken, ctx);
-    if (info.outcome === 'auth' && !tokenUpdate) {
+    let reading = await this.readUsage(accessToken, account.gcpProject, ctx);
+    let signInDead = false;
+    if (reading.refused && !tokenUpdate) {
       // Refused before its time, or saved without an expiry: a renewed token may
       // still be accepted, and only that settles whether the sign-in is dead.
       const refreshed = await this.refreshAccessToken(
@@ -680,45 +733,18 @@ export class QuotaClient {
         return { result: { ...base, ok: false, reason: 'network-error' }, observedToken };
       }
       if (refreshed) {
-        accessToken = refreshed.access_token;
         tokenUpdate = new TokenUpdate(refreshed);
-        info = await this.loadCodeAssist(accessToken, ctx);
+        reading = await this.readUsage(refreshed.access_token, account.gcpProject, ctx);
+      } else {
+        signInDead = true;
       }
     }
+    const { info, summary, quota, rateLimit } = reading;
     const discoveredProject = info.project && !account.gcpProject ? info.project : undefined;
-    const projectId = info.project ?? account.gcpProject;
     const carried = {
       ...(info.plan ? { plan: info.plan } : {}),
       ...(discoveredProject ? { discoveredProject } : {}),
     };
-
-    // Contract A: one round trip, and the only one reporting the 5-hour and
-    // weekly windows the table shows.
-    const summary = await this.postFirst(
-      QUOTA_SUMMARY_ENDPOINTS,
-      projectId ? { project: projectId } : {},
-      accessToken,
-      ctx
-    );
-    let rateLimit =
-      summary.kind === 'ok' ? buildSnapshot(collectFromSummary(summary.data)) : undefined;
-
-    // Contract B: per-model buckets, for any family the summary leaves out. The
-    // summary names its windows, so what it does report is never replaced.
-    let quota: PostOutcome = { kind: 'transport' };
-    const settled = summary.kind !== 'ok' && summary.kind !== 'transport';
-    if (projectId && !settled && !(rateLimit?.gemini && rateLimit.claude)) {
-      quota = await this.postFirst(
-        RETRIEVE_USER_QUOTA_ENDPOINTS,
-        { project: projectId },
-        accessToken,
-        ctx
-      );
-      if (quota.kind === 'ok') {
-        const buckets = buildSnapshot(collectFromBuckets(quota.data, now()));
-        if (buckets) rateLimit = { ...buckets, ...rateLimit };
-      }
-    }
 
     if (rateLimit) {
       return {
@@ -752,7 +778,10 @@ export class QuotaClient {
     }
 
     if (outcomes.includes('scope')) return fail('scope-insufficient', 'needs-reauth');
-    if (outcomes.includes('auth')) return fail('auth-failed', 'expired');
+    // A sign-in Google has just renewed works, whatever the quota service says.
+    if (reading.refused) {
+      return signInDead ? fail('auth-failed', 'expired') : fail('quota-unavailable');
+    }
 
     // A syntactically valid response with no recognized window is not a success,
     // but it says nothing about the credential: keep status and cached quota.

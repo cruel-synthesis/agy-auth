@@ -1,7 +1,10 @@
+import fs from 'node:fs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { autoCommand } from '../src/commands/auto.js';
 import { doctorCommand } from '../src/commands/doctor.js';
 import { switchCommand } from '../src/commands/switch.js';
 import { importKeychainOAuth } from '../src/core/keychain-import.js';
+import { Paths } from '../src/core/paths.js';
 import { RegistryManager } from '../src/core/registry.js';
 import { AccountStatus, KeychainPayload } from '../src/core/types.js';
 import {
@@ -62,6 +65,8 @@ describe('The session Antigravity holds', () => {
     store.restore();
     store = installNativeStoreDouble({ initial: payload });
   };
+  const project = () =>
+    JSON.parse(fs.readFileSync(Paths.antigravitySettingsFile, 'utf-8')).gcp?.project;
   const refreshTokenOf = (name: string) =>
     new RegistryManager().findAccount(name)?.credentials?.keychainPayload?.token.refresh_token;
 
@@ -108,18 +113,149 @@ describe('The session Antigravity holds', () => {
   it('replaces a saved sign-in only when that one no longer works', async () => {
     save('target');
     for (const [name, status, kept] of [
-      ['dead', 'expired', 'refresh-again'],
+      ['dead', 'expired', 'refresh-dead-again'],
+      // Revoked since its last reading, which is why the user signed in again.
+      ['revoked', 'valid', 'refresh-revoked-again'],
+      // Renewed with `login` while Antigravity still held the older sign-in.
       ['good', 'valid', 'refresh-good'],
+      ['idle', 'valid', 'refresh-idle'],
     ] as const) {
       save(name, status);
-      signIn(session('again'));
-      const { fetchFn } = google({ 'access-again': `${name}@example.com` });
+      signIn(session(`${name}-again`));
+      const email = `${name}@example.com`;
+      const { fetchFn } = google(
+        {
+          [`access-${name}-again`]: email,
+          'access-good': 'good@example.com',
+          renewed: 'idle@example.com',
+        },
+        { 'refresh-idle': 'renewed' }
+      );
       await switchCommand('target', { quotaOptions: { fetchFn } });
-      expect(refreshTokenOf(name)).toBe(kept);
+      expect([name, refreshTokenOf(name)]).toEqual([name, kept]);
     }
   });
 
-  it('warns, and still switches, when it cannot be identified', async () => {
+  it('stops the switch, changing nothing, when Google cannot be asked whose it is', async () => {
+    registry.setActiveAccount(save('work').id);
+    save('home');
+    signIn(session('new'));
+    const calls: string[] = [];
+    const down = (async (input: string | URL | Request) => {
+      calls.push(String(input));
+      throw new Error('getaddrinfo ENOTFOUND');
+    }) as unknown as typeof fetch;
+
+    await expect(switchCommand('home', { quotaOptions: { fetchFn: down } })).rejects.toThrow(
+      /nothing was changed/i
+    );
+    expect(calls).toHaveLength(1);
+    // --offline must not even try.
+    for (const run of [
+      () => switchCommand('home', { offline: true, quotaOptions: { fetchFn: down } }),
+      () => switchCommand('-', { offline: true, quotaOptions: { fetchFn: down } }),
+    ]) {
+      registry.setActiveAccount(registry.findAccount('home')?.id ?? '');
+      registry.setActiveAccount(registry.findAccount('work')?.id ?? '');
+      await expect(run()).rejects.toThrow(/without --offline/);
+    }
+    expect(calls).toHaveLength(1);
+    expect(store.stored?.token.refresh_token).toBe('refresh-new');
+    expect(new RegistryManager().getActiveAccount()?.alias).toBe('work');
+  });
+
+  it('is not filed under the project of the account used before it', async () => {
+    const { fetchFn } = google({ 'access-new': 'new@example.com' });
+    save('work', 'valid', 'work-project');
+    save('home');
+    await switchCommand('work', { quotaOptions: { fetchFn } });
+    expect(project()).toBe('work-project');
+
+    signIn(session('new'));
+    await switchCommand('home', { quotaOptions: { fetchFn } });
+
+    expect(new RegistryManager().findAccount('new@example.com')?.gcpProject).toBeUndefined();
+    expect(project()).toBeUndefined();
+  });
+
+  it('takes the project along when it changed between saved accounts inside Antigravity', async () => {
+    const { fetchFn } = google({});
+    save('work', 'valid', 'work-project');
+    save('other');
+    save('home');
+    await switchCommand('work', { quotaOptions: { fetchFn } });
+
+    signIn(session('other'));
+    await switchCommand('home', { quotaOptions: { fetchFn } });
+
+    expect(project()).toBeUndefined();
+  });
+
+  it('decides what `switch -` goes back to', async () => {
+    const { fetchFn } = google({});
+    save('one');
+    save('two');
+    await switchCommand('two', { quotaOptions: { fetchFn } });
+    await switchCommand('one', { quotaOptions: { fetchFn } });
+
+    // Going back to `two` inside Antigravity makes `one` the previous account.
+    signIn(session('two'));
+    await switchCommand('-', { quotaOptions: { fetchFn } });
+
+    expect(store.stored?.token.refresh_token).toBe('refresh-one');
+  });
+
+  it('is not the account in use while an API key is', async () => {
+    const { fetchFn } = google({});
+    const key = registry.addOrUpdateAccount({
+      email: 'key@example.com',
+      authType: 'api-key',
+      credentials: { apiKey: 'FAKE' },
+    });
+    save('one');
+    save('two');
+    await switchCommand('one', { quotaOptions: { fetchFn } });
+    await switchCommand(key.id, { quotaOptions: { fetchFn } });
+    await switchCommand('two', { quotaOptions: { fetchFn } });
+
+    expect(new RegistryManager().getPreviousAccount()?.id).toBe(key.id);
+  });
+
+  it('is what `auto` compares with, not the account agy-auth switched to last', async () => {
+    const reading = (usedPercent: number) => ({
+      gemini: {
+        rate5h: { usedPercent, windowMinutes: 300, resetsAt: Math.floor(Date.now() / 1000) + 3600 },
+        rateWeekly: {
+          usedPercent,
+          windowMinutes: 10_080,
+          resetsAt: Math.floor(Date.now() / 1000) + 86_400,
+        },
+      },
+    });
+    for (const [name, used] of [
+      ['best', 5],
+      ['spent', 99],
+    ] as const) {
+      const id = save(name).id;
+      await registry.mutate((draft) => {
+        const target = draft.accounts.find((a) => a.id === id);
+        if (target) Object.assign(target, { rateLimit: reading(used), quotaCheckedAt: Date.now() });
+      });
+    }
+    registry.setActiveAccount(registry.findAccount('best')?.id ?? '');
+    signIn(session('spent'));
+
+    await autoCommand({ offline: true });
+
+    expect(store.stored?.token.refresh_token).toBe('refresh-best');
+
+    // On an account that is not saved, `auto` must not claim to stay on `best`.
+    signIn(session('new'));
+    await expect(autoCommand({ offline: true })).rejects.toThrow(/without --offline/);
+    expect(store.stored?.token.refresh_token).toBe('refresh-new');
+  });
+
+  it('warns, and still switches, when Google no longer accepts it', async () => {
     save('work');
     signIn(session('unknown'));
     const { fetchFn } = google({});
@@ -128,7 +264,7 @@ describe('The session Antigravity holds', () => {
 
     expect(store.stored?.token.refresh_token).toBe('refresh-work');
     const envelope = JSON.parse(String(vi.mocked(console.log).mock.calls.at(-1)?.[0]));
-    expect(envelope.data.warnings[0]).toMatch(/could not save the sign-in/i);
+    expect(envelope.data.warnings[0]).toMatch(/no longer accepts the sign-in/i);
   });
 
   it('can be added after its access token ran out, by renewing it', async () => {

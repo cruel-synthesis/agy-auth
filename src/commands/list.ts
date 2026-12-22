@@ -1,5 +1,5 @@
 import { RegistryManager } from '../core/registry.js';
-import { type Registry, sanitizeAccounts } from '../core/types.js';
+import { sanitizeAccounts } from '../core/types.js';
 import { printJsonResult } from '../ui/format.js';
 import { renderAccountsTable } from '../ui/table.js';
 import { colors } from '../ui/theme.js';
@@ -11,14 +11,14 @@ interface ListOptions extends UsageOptions {
 
 export async function listCommand(options: ListOptions): Promise<void> {
   const registry = new RegistryManager();
-  const visible = (reg: Registry) =>
-    options.active ? reg.accounts.filter((a) => a.id === reg.activeAccountId) : reg.accounts;
+  const { accounts: saved, activeAccountId } = registry.getRegistry();
+  const asked = options.active ? saved.filter((a) => a.id === activeAccountId) : saved;
+  const usage = await refreshUsage(registry, asked, options);
 
-  const usage = await refreshUsage(registry, visible(registry.getRegistry()), options);
-
-  // Re-read: the refresh has just saved what it found.
+  // Re-read: the refresh has just saved what it found. An account that appeared
+  // meanwhile was not asked about, so it has nothing current to show.
   const fresh = registry.getRegistry();
-  const accounts = visible(fresh);
+  const accounts = fresh.accounts.filter((a) => asked.some(({ id }) => id === a.id));
 
   if (options.json) {
     printJsonResult('list', {

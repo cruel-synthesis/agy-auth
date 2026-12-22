@@ -15,7 +15,8 @@ Options:
 - `-h, --help`: Show this help
 
 `auto` first reads live quota for every OAuth account, then ranks them. An
-account that could not be read is not ranked on its old reading.
+account that could not be read is not ranked on its old reading. If you changed
+accounts inside Antigravity, `auto` compares with the account Antigravity is on.
 
 ## How the choice is made
 

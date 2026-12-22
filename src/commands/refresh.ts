@@ -104,6 +104,15 @@ export async function refreshUsage(
   }
   await applyQuotaResults(registry, refreshes);
 
+  // A reading is not saved for an account that was signed in again meanwhile.
+  // What is saved for it is then an old number, not the answer.
+  const stored = new Map(registry.getAccounts().map((a) => [a.id, a.quotaCheckedAt ?? 0]));
+  refreshes = refreshes.map((refresh) => {
+    const { accountId, observedUpdatedAt, ok, quotaCheckedAt = 0 } = refresh.result;
+    if (!ok || (stored.get(accountId) ?? 0) >= quotaCheckedAt) return refresh;
+    return { result: { accountId, observedUpdatedAt, ok: false, reason: 'network-error' } };
+  });
+
   const warning = describeFailures(targets, refreshes);
   return {
     summary: summarizeQuotaRefresh(false, refreshes),

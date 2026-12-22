@@ -24,11 +24,12 @@ All notable changes to `@cruel-synthesis/agy-auth` will be documented in this fi
 ### Fixed
 
 - Gemini quota showed `-` for accounts where Google reports it only per model.
-- A switch could discard a sign-in that Antigravity held and `agy-auth` had not saved. It is saved first now.
+- A switch could discard a sign-in that Antigravity held and `agy-auth` had not saved. It is saved first now, and the switch stops if Google cannot be reached to do so.
+- `switch -` and `auto` went by the last switch even if you had changed accounts inside Antigravity since.
 - `add` failed about an hour after the Antigravity sign-in, when its access token had run out. The token is renewed now.
-- A temporary error during token renewal marked an account as `expired`.
+- A temporary error during token renewal, or a refusal from the quota service alone, marked an account as `expired`.
 - A switch or a rename during a reading could discard the reading, and a reading could make a switch fail.
-- Switching to an account without a Google Cloud project left the previous account's project in Antigravity's settings.
+- Switching to an account without a Google Cloud project left another account's project in Antigravity's settings, and `add` could save that project for the wrong account.
 - `import --overwrite` kept the old record of which OAuth client a sign-in belongs to, so the imported sign-in could not be renewed.
 - `update` reported success when Homebrew did not have the new version yet.
 - The account picker drew over itself in small terminals, and could not select a two-digit row reliably.

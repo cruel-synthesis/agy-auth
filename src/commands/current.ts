@@ -17,7 +17,8 @@ export async function currentCommand(options: UsageOptions = {}): Promise<void> 
   const registry = new RegistryManager();
   const saved = registry.getActiveAccount();
   const usage = await refreshUsage(registry, saved ? [saved] : [], options);
-  const active = registry.getActiveAccount();
+  // The account that was asked about, even if another terminal switched since.
+  const active = saved && registry.findAccount(saved.id);
 
   if (options.json) {
     printJsonResult('current', {

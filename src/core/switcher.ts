@@ -349,11 +349,17 @@ export class Switcher {
 
       // Only values the account saves are written. The rest are the user's own
       // Antigravity choices, such as the model picked in its menu, and stay.
-      // One the outgoing account brought along is not the user's choice, though,
-      // and must not be left for an account that has none of its own.
-      if (previous?.gcpProject && newSettings.gcp?.project === previous.gcpProject) {
-        const { project: _project, ...rest } = newSettings.gcp;
-        newSettings.gcp = rest;
+      // A project another saved account brought along is not the user's choice,
+      // though, and must not be left for an account that has none of its own.
+      // Any account, not the previous one: the user can also change accounts in
+      // Antigravity, and the project of the last switch then stays behind.
+      const { project, location, ...otherGcp } = newSettings.gcp ?? {};
+      const owner = registry.getAccounts().find((a) => a.gcpProject && a.gcpProject === project);
+      if (owner) {
+        newSettings.gcp =
+          location === undefined || location === owner.gcpLocation
+            ? otherGcp
+            : { ...otherGcp, location };
       }
       if (canonical.gcpProject || canonical.gcpLocation) {
         newSettings.gcp = {

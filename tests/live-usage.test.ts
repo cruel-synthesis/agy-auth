@@ -236,6 +236,39 @@ describe('Live usage', () => {
     expect(usedPercent(saves.accounts[0])).toBe(20);
   });
 
+  it('never shows a saved number as live when something changes during the reading', async () => {
+    const during = (change: () => void): typeof fetch => {
+      const answer = usageFetch();
+      let changed = false;
+      return (async (...args: Parameters<typeof fetch>) => {
+        if (!changed) change();
+        changed = true;
+        return answer(...args);
+      }) as typeof fetch;
+    };
+
+    // Another terminal switches: the account that was asked about is shown.
+    seed([saved('one'), saved('two')]);
+    let fetchFn = during(() => new RegistryManager().setActiveAccount('two'));
+    await currentCommand({ quotaOptions: { fetchFn } });
+    expect(stdout()).toContain('one@example.com');
+    expect(stdout()).toContain('35% remaining');
+
+    // The account gets a new sign-in, so the reading is not saved for it.
+    seed([saved('one')]);
+    fetchFn = during(() => {
+      const next = saved('one');
+      const token = next.credentials?.keychainPayload?.token;
+      if (token) token.refresh_token = 'another-sign-in';
+      seed([{ ...next, updatedAt: Date.now() }]);
+    });
+    output = [];
+    await listCommand({ json: true, quotaOptions: { fetchFn } });
+    const { accounts, quotaRefresh } = JSON.parse(stdout()).data;
+    expect(accounts[0].rateLimit).toBeUndefined();
+    expect(quotaRefresh.accounts[0].ok).toBe(false);
+  });
+
   it('--offline makes no request, shows saved usage and says so', async () => {
     seed([saved('one')]);
     const calls: string[] = [];

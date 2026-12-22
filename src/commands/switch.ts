@@ -22,8 +22,16 @@ export async function switchCommand(query?: string, options: UsageOptions = {}):
   }
 
   let target: Account | null = null;
+  let unsaved: string | undefined;
+  const saveLive = () =>
+    saveLiveSession(registry, {
+      offline: options.offline,
+      fetchFn: options.quotaOptions?.fetchFn,
+    });
 
   if (query === '-') {
+    // "Back" depends on where Antigravity is now, which the user may have changed.
+    if (registry.getActiveAccount()?.authType === 'oauth') unsaved = await saveLive();
     const prev = registry.getPreviousAccount();
     if (!prev) {
       throw new CliError('No previous account recorded.', 'no_previous_account');
@@ -63,10 +71,7 @@ export async function switchCommand(query?: string, options: UsageOptions = {}):
   }
 
   // Only a Google account replaces Antigravity's sign-in.
-  const unsaved =
-    target.authType === 'oauth'
-      ? await saveLiveSession(registry, options.quotaOptions?.fetchFn)
-      : undefined;
+  if (target.authType === 'oauth') unsaved ??= await saveLive();
   const result = Switcher.switchAccount(target);
   // Switching is still allowed: the user may be about to sign in again.
   const warnings = [...(unsaved ? [unsaved] : []), ...(result.warnings ?? [])];

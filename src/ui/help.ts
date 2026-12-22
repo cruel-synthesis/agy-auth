@@ -82,7 +82,7 @@ export function printTopLevelHelp(all = false): void {
   console.log('  Live plan and quota reporting is experimental: it uses undocumented Antigravity');
   console.log("  endpoints that may change without notice, and Google's terms may not allow it.");
   console.log('  Every command that shows usage reads it live; `--offline` shows saved usage');
-  console.log('  instead. `switch <account>` makes no request.');
+  console.log('  instead. `switch <account>` reads no usage.');
   console.log('');
   console.log("  Sign-in and renewal use Antigravity's own OAuth client, the only one Google");
   console.log('  answers with a plan and a quota. Set AGY_OAUTH_CLIENT_ID to use your own');
