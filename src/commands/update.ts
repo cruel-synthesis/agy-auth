@@ -25,9 +25,13 @@ interface UpdateServices {
   run?: (command: string, args: string[]) => number;
 }
 
+function withForwardSlashes(p: string): string {
+  return p.replace(/\\/g, '/');
+}
+
 /** Tells Homebrew and npm installs apart by where the running code lives. */
 export function detectInstallMethod(installPath: string): InstallMethod {
-  const p = installPath.replace(/\\/g, '/');
+  const p = withForwardSlashes(installPath);
   if (p.includes('/Cellar/agy-auth/')) return 'homebrew';
   if (p.includes('/_npx/')) return 'npx';
   if (p.includes(`/node_modules/${PACKAGE_NAME}/`)) return 'npm';
@@ -57,7 +61,8 @@ export function isNewer(a: string, b: string): boolean {
 /** `brew upgrade` exits 0 when it had nothing newer, so look at what it installed. */
 function homebrewHas(installPath: string, version: string): boolean {
   const marker = '/Cellar/agy-auth/';
-  const cellar = installPath.slice(0, installPath.indexOf(marker) + marker.length);
+  const p = withForwardSlashes(installPath);
+  const cellar = p.slice(0, p.indexOf(marker) + marker.length);
   try {
     // A rebuilt formula adds a revision to its folder name, as in 0.2.0_1.
     return fs.readdirSync(cellar).some((name) => name.split('_')[0] === version);
