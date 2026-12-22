@@ -31,6 +31,13 @@ export class Paths {
   }
 
   /**
+   * Digests of sign-ins the user removed or replaced (~/.agy-auth/released-sessions.json)
+   */
+  static get releasedSessionsFile(): string {
+    return path.join(this.authHome, 'released-sessions.json');
+  }
+
+  /**
    * Lock used by account switches.
    */
   static get switchLockFile(): string {

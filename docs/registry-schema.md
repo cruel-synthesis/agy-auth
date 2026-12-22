@@ -12,6 +12,7 @@ Three version numbers appear in this project and they are independent: the regis
 ~/.agy-auth/
 ├── registry.json       # Registry state (schema 3)
 ├── registry.lock       # Atomic mutation mutex
+├── released-sessions.json  # Digests of sign-ins you removed or replaced
 ├── accounts/           # Materialized service account keys (mode 0600 on POSIX)
 └── backups/            # Pre-mutation recovery snapshots
 ```

@@ -24,7 +24,7 @@ All notable changes to `@cruel-synthesis/agy-auth` will be documented in this fi
 ### Fixed
 
 - Gemini quota showed `-` for accounts where Google reports it only per model.
-- A switch could discard a sign-in that Antigravity held and `agy-auth` had not saved. It is saved first now, and the switch stops if Google cannot be reached to do so.
+- A switch could discard a sign-in that Antigravity held and `agy-auth` had not saved. It is saved first now, and the switch stops if Google does not say whose it is.
 - `switch -` and `auto` went by the last switch even if you had changed accounts inside Antigravity since.
 - `add` failed about an hour after the Antigravity sign-in, when its access token had run out. The token is renewed now.
 - A temporary error during token renewal, or a refusal from the quota service alone, marked an account as `expired`.

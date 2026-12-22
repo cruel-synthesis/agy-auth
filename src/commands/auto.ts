@@ -230,7 +230,7 @@ function explain(best: AccountScore, nowMs: number, basis: ChoiceBasis): string 
  */
 function accountInUse(registry: RegistryManager): string | null {
   try {
-    if (followLiveSession(registry) === 'unsaved') return null;
+    if (followLiveSession(registry)) return null;
   } catch {
     // Fall through to the registry.
   }

@@ -116,7 +116,7 @@ Read Google's [Antigravity terms](https://antigravity.google/terms) before you u
 | Command | Network |
 |---|---|
 | `list`, `current`, `details`, `auto`, and the picker that `switch`, `details` and `remove` open | Antigravity's undocumented quota endpoints, sent as the Antigravity app would send them, plus token renewal through Antigravity's client. With `--offline`, none. |
-| `switch <account>`, `-` | None, unless Antigravity holds a sign-in that `agy-auth` has not saved. Then it asks Google whose it is (the `userinfo` endpoint, plus token renewal if the sign-in ran out) and saves it first. If Google cannot be reached, nothing changes, so the sign-in is not lost. |
+| `switch <account>`, `-` | None, unless Antigravity holds a sign-in that `agy-auth` has not saved. Then it asks Google whose it is (the `userinfo` endpoint, plus token renewal if the sign-in ran out) and saves it first. If Google does not answer, nothing changes, so the sign-in is not lost. |
 | `add` | One call to Google's `userinfo` endpoint to confirm which account the session belongs to, after renewing the session if it ran out. |
 | `login` | A browser sign-in using Antigravity's OAuth client. |
 | `doctor` | One reachability request to a Google API, skipped with `--offline`. |
@@ -125,7 +125,7 @@ Read Google's [Antigravity terms](https://antigravity.google/terms) before you u
 
 Live quota is **on by default**, and it is experimental. Each `list` reads every account you saved, so a longer list sends more requests. Google can ask for an account to be verified before it answers: `agy-auth details <account>` then shows the link to Google's page. The endpoints are undocumented and may change or vanish. When that happens, `agy-auth` says the quota is unavailable; it never invents a number.
 
-If you do not accept that risk for an account, use `--offline`, or `agy-auth switch` with a full alias, email or number. Neither contacts the quota endpoints. (Part of a name that matches several accounts opens the picker, which does.)
+If you do not accept that risk for an account, use `--offline`, or `agy-auth switch` with a full alias, email or number. Neither contacts the quota endpoints. (If the text matches several accounts, the picker opens, and it does.)
 
 `agy-auth` is an independent project. It is **not affiliated with, endorsed by or supported by Google**.
 

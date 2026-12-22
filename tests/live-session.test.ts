@@ -2,6 +2,8 @@ import fs from 'node:fs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { autoCommand } from '../src/commands/auto.js';
 import { doctorCommand } from '../src/commands/doctor.js';
+import { projectClearCommand } from '../src/commands/project.js';
+import { removeCommand } from '../src/commands/remove.js';
 import { switchCommand } from '../src/commands/switch.js';
 import { importKeychainOAuth } from '../src/core/keychain-import.js';
 import { Paths } from '../src/core/paths.js';
@@ -164,6 +166,87 @@ describe('The session Antigravity holds', () => {
     expect(new RegistryManager().getActiveAccount()?.alias).toBe('work');
   });
 
+  it('stops too when Google renews it but does not say whose it is', async () => {
+    save('home');
+    const answers = {
+      // A proxy that blocks userinfo looks like a refusal; the renewal shows it is not.
+      blocked: () => new Response('{}', { status: 403 }),
+      unverified: () =>
+        new Response(JSON.stringify({ email: 'new@example.com', email_verified: false })),
+    };
+    for (const userinfo of Object.values(answers)) {
+      signIn(session('new'));
+      const fetchFn = (async (input: string | URL | Request) =>
+        String(input).includes('oauth2.googleapis.com')
+          ? new Response(JSON.stringify({ access_token: 'renewed', expires_in: 3600 }))
+          : userinfo()) as unknown as typeof fetch;
+      await expect(switchCommand('home', { quotaOptions: { fetchFn } })).rejects.toThrow(
+        /sign out in Antigravity/
+      );
+      expect(store.stored?.token.refresh_token).toBe('refresh-new');
+    }
+  });
+
+  it('is not saved again after the user removed its account', async () => {
+    const { calls, fetchFn } = google({ 'access-gone': 'gone@example.com' });
+    save('gone');
+    save('home');
+    await switchCommand('gone', { quotaOptions: { fetchFn } });
+    await removeCommand(['gone'], { yes: true, json: true });
+
+    await switchCommand('home', { offline: true, quotaOptions: { fetchFn } });
+
+    expect(new RegistryManager().getAccounts().map((a) => a.alias)).toEqual(['home']);
+    expect(calls).toEqual([]);
+    // Only a digest is kept of a sign-in the user let go of.
+    const kept = fs.readFileSync(Paths.releasedSessionsFile, 'utf-8');
+    expect(kept).not.toContain('refresh-gone');
+  });
+
+  it('still counts as its account after `login` renewed that account', async () => {
+    const { calls, fetchFn } = google({});
+    const { id } = save('work');
+    save('home');
+    await switchCommand('work', { quotaOptions: { fetchFn } });
+    registry.addOrUpdateAccount({
+      id,
+      email: 'work@example.com',
+      authType: 'oauth',
+      credentials: { keychainPayload: session('renewed') },
+    });
+
+    await switchCommand('work', { offline: true, quotaOptions: { fetchFn } });
+
+    expect(store.stored?.token.refresh_token).toBe('refresh-renewed');
+    expect(calls).toEqual([]);
+  });
+
+  it('does not undo a change another terminal makes while Google is asked', async () => {
+    save('home');
+    save('both');
+    signIn(session('live'));
+    const answer = google({ 'access-live': 'both@example.com' }).fetchFn;
+    const fetchFn = (async (...args: Parameters<typeof fetch>) => {
+      const response = await answer(...args);
+      if (String(args[0]).includes('oauth2.googleapis.com')) {
+        const other = new RegistryManager();
+        const both = other.findAccount('both');
+        other.addOrUpdateAccount({
+          id: both?.id,
+          email: 'both@example.com',
+          alias: 'renamed',
+          authType: 'oauth',
+          credentials: { keychainPayload: session('newest') },
+        });
+      }
+      return response;
+    }) as typeof fetch;
+
+    await switchCommand('home', { quotaOptions: { fetchFn } });
+
+    expect(refreshTokenOf('renamed')).toBe('refresh-newest');
+  });
+
   it('is not filed under the project of the account used before it', async () => {
     const { fetchFn } = google({ 'access-new': 'new@example.com' });
     save('work', 'valid', 'work-project');
@@ -176,6 +259,19 @@ describe('The session Antigravity holds', () => {
 
     expect(new RegistryManager().findAccount('new@example.com')?.gcpProject).toBeUndefined();
     expect(project()).toBeUndefined();
+  });
+
+  it('is not filed under a project whose account has since dropped it', async () => {
+    const { fetchFn } = google({ 'access-new': 'new@example.com' });
+    const { id } = save('work', 'valid', 'work-project');
+    save('home');
+    await switchCommand('work', { quotaOptions: { fetchFn } });
+    await projectClearCommand(id, { json: true });
+
+    signIn(session('new'));
+    await switchCommand('home', { quotaOptions: { fetchFn } });
+
+    expect(new RegistryManager().findAccount('new@example.com')?.gcpProject).toBeUndefined();
   });
 
   it('takes the project along when it changed between saved accounts inside Antigravity', async () => {

@@ -14,6 +14,7 @@
 2. **Local Storage with Restricted Permissions**:
    All accounts, aliases, and credential references are stored on your local disk under `~/.agy-auth/` (configurable via `AGY_AUTH_HOME`).
    - On POSIX systems, `~/.agy-auth/` is created with mode `0700` (`rwx------`).
+   - `~/.agy-auth/released-sessions.json` holds SHA-256 digests of sign-ins you removed or replaced, so that a later switch does not save them again. A digest cannot be used to sign in.
    - On POSIX systems, `~/.agy-auth/registry.json` and materialized credentials are created with mode `0600` (`rw-------`). Windows does not implement POSIX mode bits; protection there depends on the user's filesystem ACLs.
 
 3. **Undocumented Endpoints Used Only for Live Plan and Quota (Experimental)**:
@@ -53,7 +54,7 @@
    | `agy-auth list`, `agy-auth auto` | Reads live plan and quota for **every saved OAuth account** (at most 8 accounts at a time). |
    | `agy-auth switch`, `agy-auth details`, `agy-auth remove` without an account | Opens a picker, which reads live plan and quota for **every saved OAuth account** first. A name that matches several accounts opens a picker for those accounts. |
    | `agy-auth current`, `agy-auth details <account>` | Reads live plan and quota for that OAuth account. |
-   | `agy-auth switch <account>`, `agy-auth -` | No quota request. If Antigravity holds a sign-in that `agy-auth` has not saved, contacts Google userinfo (and the token endpoint, if the sign-in ran out) to save it before the switch replaces it. If Google cannot be reached, the switch stops. `agy-auth auto` does the same when it switches. |
+   | `agy-auth switch <account>`, `agy-auth -` | No quota request. If Antigravity holds a sign-in that `agy-auth` has not saved, contacts Google userinfo (and the token endpoint, if the sign-in ran out) to save it before the switch replaces it. If Google does not say whose it is, the switch stops. `agy-auth auto` does the same when it switches. |
    | `agy-auth doctor` | Optional reachability probe; suppressed with `--offline`. |
    | `agy-auth update` | Asks `registry.npmjs.org` for the latest version number, then runs `brew upgrade` or `npm install --global` when one is newer. `--check` and `--json` never install. |
    | every other command | No network request. |

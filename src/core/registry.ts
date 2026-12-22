@@ -4,6 +4,7 @@ import { validateAccountCredentials } from './credential-validation.js';
 import { AccountNotFoundError, AmbiguousSelectorError, UsageError } from './errors.js';
 import { migrateRegistry, validateUniqueness } from './migration.js';
 import { Paths } from './paths.js';
+import { recordReleased, sessionDigests } from './released-sessions.js';
 import { CorruptedRegistryError, ManagedBackupPrefix, Storage, readSameFile } from './storage.js';
 import {
   Account,
@@ -203,8 +204,10 @@ export class RegistryManager {
   ): Promise<T> {
     return Storage.withLock(Paths.registryLockFile, async () => {
       const draft = this.load(true);
+      const sessions = sessionDigests(draft.accounts);
       this.backupBeforeMutation(options.backupPrefix);
       const result = await fn(draft);
+      recordReleased(sessions, draft.accounts);
       this.save(draft);
       this.data = draft;
       return result;
@@ -217,8 +220,10 @@ export class RegistryManager {
   public syncMutate<T>(fn: (draft: Registry) => T, options: MutationOptions = {}): T {
     return Storage.withLockSync(Paths.registryLockFile, () => {
       const draft = this.load(true);
+      const sessions = sessionDigests(draft.accounts);
       this.backupBeforeMutation(options.backupPrefix);
       const result = fn(draft);
+      recordReleased(sessions, draft.accounts);
       this.save(draft);
       this.data = draft;
       return result;
