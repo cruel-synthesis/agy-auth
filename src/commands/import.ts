@@ -22,10 +22,18 @@ function findExisting(
   };
 }
 
-function mergedCredentials(incoming: Account, existing: Account): Account['credentials'] {
-  return incoming.credentials && Object.keys(incoming.credentials).length > 0
-    ? incoming.credentials
-    : existing.credentials;
+/** The credentials to keep, with the record of which client they came from. */
+function mergedCredentials(
+  incoming: Account,
+  existing: Account
+): Pick<Account, 'credentials' | 'credentialSource' | 'oauthClientId'> {
+  const from =
+    incoming.credentials && Object.keys(incoming.credentials).length > 0 ? incoming : existing;
+  return {
+    credentials: from.credentials,
+    credentialSource: from.credentialSource,
+    oauthClientId: from.oauthClientId,
+  };
 }
 
 export async function importCommand(filePath: string, options: ImportOptions = {}): Promise<void> {
@@ -73,7 +81,7 @@ export async function importCommand(filePath: string, options: ImportOptions = {
     } else if (options.overwrite) {
       const credVal = validateAccountCredentials({
         authType: existing.authType,
-        credentials: mergedCredentials(rawAcc, existing),
+        credentials: mergedCredentials(rawAcc, existing).credentials,
       });
       if (!credVal.ok) {
         throw new UsageError(
@@ -137,7 +145,7 @@ export async function importCommand(filePath: string, options: ImportOptions = {
           const updated: Account = {
             ...existing,
             alias: acc.alias !== undefined ? acc.alias : existing.alias,
-            credentials: mergedCredentials(acc, existing),
+            ...mergedCredentials(acc, existing),
             gcpProject: acc.gcpProject !== undefined ? acc.gcpProject : existing.gcpProject,
             gcpLocation: acc.gcpLocation !== undefined ? acc.gcpLocation : existing.gcpLocation,
             model: acc.model !== undefined ? acc.model : existing.model,

@@ -3,7 +3,6 @@ import path from 'node:path';
 import stringWidth from 'string-width';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { autoCommand } from '../src/commands/auto.js';
-import { QUOTA_CACHE_TTL_MS } from '../src/commands/refresh.js';
 import { QuotaClient, QuotaRefresh } from '../src/core/quota.js';
 import { Account } from '../src/core/types.js';
 import { colors } from '../src/ui/theme.js';
@@ -30,8 +29,7 @@ function account(id: string, remaining5h: number): Account {
         },
       },
     },
-    // Aged past the TTL, so an ordinary run tries to renew it and fails.
-    quotaCheckedAt: NOW - QUOTA_CACHE_TTL_MS - 1,
+    quotaCheckedAt: NOW - 3_600_000,
     rateLimit: {
       gemini: {
         rate5h: {
@@ -128,32 +126,38 @@ describe('Automatic switching', () => {
     expect(row).toMatch(/0\.00020$/);
   });
 
-  it('says so when it had to decide on readings it could not renew', async () => {
-    vi.spyOn(QuotaClient, 'refreshAccountQuotas').mockImplementation(async (accounts) => {
-      const results = new Map<string, QuotaRefresh>();
-      for (const target of accounts) {
-        results.set(target.id, {
-          result: {
-            accountId: target.id,
-            observedUpdatedAt: target.updatedAt,
-            ok: false,
-            reason: 'network-error',
-          },
-        });
-      }
-      return results;
-    });
+  it('does not choose an account on the reading it had before a failed refresh', async () => {
+    // acc2 has the better saved reading, but only acc1 answers now.
+    vi.spyOn(QuotaClient, 'refreshAccountQuotas').mockImplementation(
+      async (accounts) =>
+        new Map<string, QuotaRefresh>(
+          accounts.map((target) => [
+            target.id,
+            {
+              result: {
+                accountId: target.id,
+                observedUpdatedAt: target.updatedAt,
+                ...(target.id === 'acc1'
+                  ? { ok: true, rateLimit: target.rateLimit }
+                  : { ok: false, reason: 'network-error' as const }),
+              },
+            },
+          ])
+        )
+    );
     const logSpy = vi.spyOn(console, 'log').mockImplementation(() => {});
 
     await autoCommand({ json: true, dryRun: true });
 
-    const envelope = JSON.parse(String(logSpy.mock.calls.at(-1)?.[0]));
-    expect(envelope.data.chosenAccountId).toBe('acc2');
-    expect(envelope.data.switched).toBe(false);
-    expect(envelope.data.warnings).toHaveLength(1);
-    expect(envelope.data.warnings[0]).toMatch(/could not refresh live quota for 2 of 2 accounts/i);
+    const { data } = JSON.parse(String(logSpy.mock.calls.at(-1)?.[0]));
+    expect(data.chosenAccountId).toBe('acc1');
+    expect(data.ranking.find((r: { accountId: string }) => r.accountId === 'acc2').blocked).toBe(
+      'no current quota reading'
+    );
+    expect(data.warnings).toHaveLength(1);
+    expect(data.warnings[0]).toMatch(/could not get live usage for acc2/i);
     // The prefix is for people; JSON warnings are plain messages like switch's.
-    expect(envelope.data.warnings[0]).not.toMatch(/^Warning/);
+    expect(data.warnings[0]).not.toMatch(/^Warning/);
   });
 
   it('says the quota is unknown, not spent, when nothing could be read', async () => {
@@ -198,11 +202,11 @@ describe('Automatic switching', () => {
     // The reason the readings are missing belongs with the refusal, not only
     // with the runs that end in a choice.
     expect(errorSpy.mock.calls.map((call) => String(call[0])).join('\n')).toMatch(
-      /could not refresh live quota for 2 of 2 accounts/i
+      /could not get live usage for 2 of 2 accounts/i
     );
 
     await expect(autoCommand({ dryRun: true, json: true })).rejects.toMatchObject({
-      details: { warnings: [expect.stringMatching(/could not refresh live quota/i)] },
+      details: { warnings: [expect.stringMatching(/could not get live usage/i)] },
     });
   });
 
@@ -265,7 +269,7 @@ describe('Automatic switching', () => {
       { ...account('acc2', 0.9), status: 'expired' },
     ]);
     await expect(autoCommand({ dryRun: true, offline: true })).rejects.toThrow(
-      /^Every account needs a fresh sign-in\. Sign in through Antigravity/
+      /^Every account needs a fresh sign-in\. Run `agy-auth login`/
     );
 
     // 5-hour room with a spent week is out until the week resets, not the window.

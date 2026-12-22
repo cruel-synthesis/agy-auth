@@ -279,7 +279,7 @@ describe('First-run and OAuth onboarding behavior', () => {
 
     const tableExpired = renderAccountsTable([expiredAccount], null, 120);
     expect(tableExpired).toContain(
-      "Hint: To renew an account that needs a sign-in, sign in to it through Antigravity, then run 'agy-auth add'."
+      'To renew an account that needs a sign-in, run `agy-auth login`.'
     );
 
     // A rejected credential needs the same sign-in; an API key is not renewed that way.
@@ -293,20 +293,6 @@ describe('First-run and OAuth onboarding behavior', () => {
         120
       )
     ).not.toContain('needs a sign-in');
-
-    const uncachedAccount: Account = {
-      id: 'acc_uncached',
-      email: 'uncached@example.com',
-      authType: 'oauth',
-      status: 'valid',
-      createdAt: Date.now(),
-      updatedAt: Date.now(),
-    };
-
-    const tableUncached = renderAccountsTable([uncachedAccount], null, 120);
-    expect(tableUncached).toContain(
-      "Hint: Run 'agy-auth list --check' to fetch live quota over the network."
-    );
 
     const emptyTable = renderAccountsTable([], null, 120);
     expect(emptyTable).toContain('No accounts yet. Run `agy-auth add`');

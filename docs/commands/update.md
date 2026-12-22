@@ -21,4 +21,7 @@ Options:
 | npx | Nothing; npx runs the latest version on its next start |
 | Anything else, such as a source checkout | Nothing; it says a new version exists |
 
+A new version can reach Homebrew later than npm. If Homebrew does not have it yet,
+`update` says so and changes nothing.
+
 Saved accounts in `~/.agy-auth` are not touched.

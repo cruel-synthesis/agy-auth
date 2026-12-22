@@ -125,7 +125,7 @@ describe('Plan and quota support regression guard', () => {
     expect(result.quotaCheckedAt).toBeGreaterThan(0);
   });
 
-  it('renders cached quota through the packaged CLI bundle', () => {
+  it('renders saved usage through the packaged CLI bundle with --offline', () => {
     const registry: Registry = {
       schemaVersion: 3,
       activeAccountId: 'quota1',
@@ -139,7 +139,7 @@ describe('Plan and quota support regression guard', () => {
       { mode: 0o600 }
     );
 
-    const stdout = execFileSync('node', guardedNodeArgs(cliPath, 'list'), {
+    const stdout = execFileSync('node', guardedNodeArgs(cliPath, 'list', '--offline'), {
       encoding: 'utf-8',
       env: { ...testEnv.createSubprocessEnv(), NO_COLOR: '1', COLUMNS: '140' },
       stdio: ['ignore', 'pipe', 'pipe'],

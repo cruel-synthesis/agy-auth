@@ -6,12 +6,11 @@ import { RegistryManager } from '../core/registry.js';
 import { Account, sanitizeAccount } from '../core/types.js';
 import { formatAccountShort, NO_ACCOUNTS, printJsonResult } from '../ui/format.js';
 import { colors, marks } from '../ui/theme.js';
-import { promptSelectAccount } from '../ui/tui.js';
+import { UsageOptions, pickAccount } from './refresh.js';
 
-interface RemoveOptions {
+interface RemoveOptions extends UsageOptions {
   yes?: boolean;
   all?: boolean;
-  json?: boolean;
 }
 
 export async function removeCommand(
@@ -23,7 +22,7 @@ export async function removeCommand(
   }
 
   const registry = new RegistryManager();
-  const { accounts, activeAccountId } = registry.getRegistry();
+  const accounts = registry.getAccounts();
 
   if (accounts.length === 0) {
     if (options.json) {
@@ -98,13 +97,9 @@ export async function removeCommand(
     if (options.json) {
       throw new UsageError('Name the account to remove, or pass --all.');
     }
-    const selected = await promptSelectAccount(
-      accounts,
-      activeAccountId,
-      'Select account to remove:'
-    );
-    if (!selected) return;
-    selectors = [selected.id];
+    const picked = await pickAccount(registry, accounts, 'Select account to remove:', options);
+    if (!picked) return;
+    selectors = [picked.account.id];
   }
 
   // Case 3: Resolve EVERY selector before any mutation (atomic resolution)

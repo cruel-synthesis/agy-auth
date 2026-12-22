@@ -7,20 +7,16 @@ import {
   chooseBestAccount,
 } from '../core/best-account.js';
 import { CliError } from '../core/errors.js';
-import { applyQuotaResults } from '../core/quota-apply.js';
-import { QuotaOptions } from '../core/quota.js';
+import { saveLiveSession } from '../core/keychain-import.js';
 import { RegistryManager } from '../core/registry.js';
 import { Switcher } from '../core/switcher.js';
 import { formatAccountShort, NO_ACCOUNTS, printJsonResult } from '../ui/format.js';
 import { terminalWidth, truncatePadded, truncateToWidth } from '../ui/table.js';
 import { colors, quotaColor } from '../ui/theme.js';
-import { refreshQuota, selectStale } from './refresh.js';
+import { UsageOptions, printWarning, refreshUsage, withCurrentUsage } from './refresh.js';
 
-interface AutoOptions {
+interface AutoOptions extends UsageOptions {
   dryRun?: boolean;
-  json?: boolean;
-  offline?: boolean;
-  quotaOptions?: QuotaOptions;
 }
 
 /** A coarse countdown: precision past the leading unit is noise here. */
@@ -161,15 +157,7 @@ function renderRanking(
   ];
 }
 
-/** Warning lines as the human output shows them. */
-function printWarnings(lines: string[]): void {
-  for (const line of lines) {
-    console.error(colors.yellow(`  Warning: ${line}`));
-  }
-}
-
-const CHECK_HINT = 'Run `agy-auth list --check` for a live reading.';
-const SIGN_IN_HINT = 'Sign in through Antigravity, then run `agy-auth add`.';
+const SIGN_IN_HINT = 'Run `agy-auth login` to renew one.';
 
 /**
  * Why no account can take work, in terms of what is actually known.
@@ -197,10 +185,10 @@ function refusal(ranked: AccountScore[], nowMs: number): string {
 
   if (spent === ranked.length) {
     const limit = weekly === 0 ? '5-hour ' : fiveHour === 0 ? 'weekly ' : '';
-    return `Every account is out of ${limit}quota. ${frees ? `The first frees up in ${frees}.` : CHECK_HINT}`;
+    return `Every account is out of ${limit}quota. ${frees ? `The first frees up in ${frees}.` : ''}`.trimEnd();
   }
   if (unread === ranked.length) {
-    return `Quota could not be determined for any account. ${CHECK_HINT}`;
+    return 'Quota could not be determined for any account.';
   }
   if (signIn === ranked.length) {
     return `Every account needs a fresh sign-in. ${SIGN_IN_HINT}`;
@@ -218,7 +206,6 @@ function refusal(ranked: AccountScore[], nowMs: number): string {
   return [
     `No account has known usable quota: ${parts.join(', ')}.`,
     frees ? `Of those out of quota, the first frees up in ${frees}.` : '',
-    unread > 0 ? CHECK_HINT : '',
     signIn > 0 ? SIGN_IN_HINT : '',
   ]
     .filter(Boolean)
@@ -244,19 +231,20 @@ export async function autoCommand(options: AutoOptions = {}): Promise<void> {
     throw new CliError(NO_ACCOUNTS, 'no_accounts');
   }
 
-  let warning: string | undefined;
-  if (!options.offline) {
-    const refresh = await refreshQuota(selectStale(accounts), options.quotaOptions);
-    await applyQuotaResults(registry, refresh.refreshes);
-    warning = refresh.warning;
-  }
+  const usage = await refreshUsage(registry, accounts, options);
+  const { warning } = usage;
 
   // Re-read: the choice must be made on the readings just written, not the ones
-  // loaded before the refresh.
+  // loaded before the refresh. An account that could not be read has none, and
+  // its old reading must not stand in for one.
   const fresh = registry.getRegistry();
   const activeId = fresh.activeAccountId;
   const nowMs = Date.now();
-  const choice = chooseBestAccount(fresh.accounts, activeId, nowMs);
+  const choice = chooseBestAccount(
+    fresh.accounts.map((a) => withCurrentUsage(a, usage)),
+    activeId,
+    nowMs
+  );
 
   // The ranking explains the verdict, including a verdict of `none`, so it is
   // printed before the failure rather than instead of it.
@@ -271,14 +259,13 @@ export async function autoCommand(options: AutoOptions = {}): Promise<void> {
     console.log('');
   }
 
-  // A reading that could not be renewed is part of the verdict, including a
-  // verdict of none: whatever is reported was decided on what was already on
-  // hand.
+  // A reading that could not be taken is part of the verdict, including a
+  // verdict of none.
   const refreshWarnings = warning ? [warning] : [];
 
   if (!choice.best) {
     if (!options.json) {
-      printWarnings(refreshWarnings);
+      printWarning(warning);
     }
     throw new CliError(
       refusal(choice.ranked, nowMs),
@@ -289,8 +276,11 @@ export async function autoCommand(options: AutoOptions = {}): Promise<void> {
   }
 
   const switched = choice.shouldSwitch && !options.dryRun;
+  const unsaved = switched
+    ? await saveLiveSession(registry, options.quotaOptions?.fetchFn)
+    : undefined;
   const result = switched ? Switcher.switchAccount(choice.best.account) : undefined;
-  const warnings = [...refreshWarnings, ...(result?.warnings ?? [])];
+  const warnings = [...refreshWarnings, ...(unsaved ? [unsaved] : []), ...(result?.warnings ?? [])];
 
   if (options.json) {
     printJsonResult('auto', {
@@ -312,7 +302,7 @@ export async function autoCommand(options: AutoOptions = {}): Promise<void> {
     return;
   }
 
-  printWarnings(warnings);
+  for (const line of warnings) printWarning(line);
 
   // Staying means staying on the account in use, which is not always the one
   // that ranked first: a lead inside the margin is not enough to move.

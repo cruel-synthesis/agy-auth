@@ -281,6 +281,65 @@ describe('Switcher Transactional State Machine & Rollback', () => {
     expect(Switcher.switchAccount(personal).requiresShellUpdate).toBe(false);
   });
 
+  it("does not leave the previous account's project for an account that has none", () => {
+    vi.spyOn(KeychainManager, 'isSupported').mockReturnValue(true);
+    vi.spyOn(KeychainManager, 'readAgyTokenState').mockReturnValue({ status: 'missing' });
+    vi.spyOn(KeychainManager, 'writeAgyToken').mockReturnValue(true);
+    const registry = new RegistryManager();
+    const oauth = (email: string, gcpProject?: string) =>
+      registry.addOrUpdateAccount({
+        email,
+        authType: 'oauth',
+        gcpProject,
+        credentials: {
+          keychainPayload: {
+            auth_method: 'consumer',
+            token: { access_token: `access-${email}`, refresh_token: 'refresh' },
+          },
+        },
+      });
+    const project = () =>
+      JSON.parse(fs.readFileSync(Paths.antigravitySettingsFile, 'utf-8')).gcp?.project as
+        | string
+        | undefined;
+    const work = oauth('work@example.com', 'work-proj');
+    const personal = oauth('personal@example.com');
+
+    Switcher.switchAccount(work);
+    expect(project()).toBe('work-proj');
+    Switcher.switchAccount(personal);
+    expect(project()).toBeUndefined();
+  });
+
+  it('leaves a project the user chose in Antigravity alone', () => {
+    vi.spyOn(KeychainManager, 'isSupported').mockReturnValue(true);
+    vi.spyOn(KeychainManager, 'readAgyTokenState').mockReturnValue({ status: 'missing' });
+    vi.spyOn(KeychainManager, 'writeAgyToken').mockReturnValue(true);
+    const registry = new RegistryManager();
+    const [first, second] = ['one@example.com', 'two@example.com'].map((email) =>
+      registry.addOrUpdateAccount({
+        email,
+        authType: 'oauth',
+        credentials: {
+          keychainPayload: {
+            auth_method: 'consumer',
+            token: { access_token: `access-${email}`, refresh_token: 'refresh' },
+          },
+        },
+      })
+    );
+    Switcher.switchAccount(first);
+    const settings = JSON.parse(fs.readFileSync(Paths.antigravitySettingsFile, 'utf-8'));
+    fs.writeFileSync(
+      Paths.antigravitySettingsFile,
+      JSON.stringify({ ...settings, gcp: { project: 'chosen-by-hand' } })
+    );
+    Switcher.switchAccount(second);
+    expect(JSON.parse(fs.readFileSync(Paths.antigravitySettingsFile, 'utf-8')).gcp.project).toBe(
+      'chosen-by-hand'
+    );
+  });
+
   it('warns that an OAuth switch may not reach Antigravity where only its token file can be written', () => {
     vi.spyOn(KeychainManager, 'isSupported').mockReturnValue(false);
     const registry = new RegistryManager();

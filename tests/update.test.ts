@@ -1,4 +1,7 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   detectInstallMethod,
   isNewer,
@@ -73,9 +76,50 @@ describe('update', () => {
   it('runs the matching upgrade when a newer version exists', async () => {
     const run = vi.fn(() => 0);
     const log = vi.spyOn(console, 'log').mockImplementation(() => {});
-    await updateCommand({}, { fetchFn: registry(bump(VERSION)), installPath: BREW, run });
-    expect(run).toHaveBeenCalledWith('brew', ['upgrade', 'agy-auth']);
+    await updateCommand({}, { fetchFn: registry(bump(VERSION)), installPath: NPM, run });
+    expect(run).toHaveBeenCalledWith('npm', [
+      'install',
+      '--global',
+      '@cruel-synthesis/agy-auth@latest',
+    ]);
     expect(log.mock.calls.flat().join('\n')).toContain(`Updated agy-auth to ${bump(VERSION)}`);
+  });
+
+  describe('through Homebrew', () => {
+    const latest = bump(VERSION);
+    let cellar: string;
+    let installPath: string;
+
+    beforeEach(() => {
+      const prefix = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-auth-brew-'));
+      cellar = path.join(prefix, 'Cellar', 'agy-auth');
+      installPath = path.join(cellar, VERSION, 'libexec', 'dist', 'cli-bin.js');
+      fs.mkdirSync(path.dirname(installPath), { recursive: true });
+      vi.spyOn(console, 'log').mockImplementation(() => {});
+    });
+
+    afterEach(() => {
+      fs.rmSync(path.dirname(path.dirname(cellar)), { recursive: true, force: true });
+    });
+
+    it('reports success once the new version is installed', async () => {
+      const run = vi.fn(() => {
+        fs.mkdirSync(path.join(cellar, latest));
+        return 0;
+      });
+      await updateCommand({}, { fetchFn: registry(latest), installPath, run });
+      expect(run).toHaveBeenCalledWith('brew', ['upgrade', 'agy-auth']);
+      expect(vi.mocked(console.log).mock.calls.flat().join('\n')).toContain(
+        `Updated agy-auth to ${latest}`
+      );
+    });
+
+    it('does not claim an update that Homebrew did not have yet', async () => {
+      // brew exits 0 when its formula is still at the installed version.
+      await expect(
+        updateCommand({}, { fetchFn: registry(latest), installPath, run: () => 0 })
+      ).rejects.toThrow(/Homebrew did not install agy-auth .*brew update/);
+    });
   });
 
   it('only reports with --check', async () => {

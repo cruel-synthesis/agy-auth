@@ -10,7 +10,7 @@ agy-auth alias clear <account> [options]
 Arguments:
 
 - `account`: Account selector (number, alias, email, ID)
-- `alias`: Alias name: up to 32 letters, digits, `_` or `-`, starting with a letter or digit, and unique among saved accounts
+- `alias`: Alias name: up to 32 letters, digits, `_` or `-`, starting with a letter or digit, not only digits, and unique among saved accounts
 
 Options:
 

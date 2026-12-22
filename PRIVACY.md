@@ -49,31 +49,31 @@
    | Command | Default behaviour |
    |---|---|
    | `agy-auth login` | Browser sign-in contacts Google's OAuth, token, and userinfo endpoints. |
-   | `agy-auth add` | Contacts Google userinfo to confirm which account Antigravity is signed in to. Adding an API key, service account, or ADC makes no request. |
-   | `agy-auth switch` | **Never** makes a network request. Renders cached plan and quota only. |
-   | `agy-auth list` | None. With `--refresh`, refreshes live plan and quota for **every OAuth account whose cached reading is over ten minutes old**. |
-   | `agy-auth list --check` | Verifies selected accounts (API keys use Google's official models endpoint) and refreshes live plan and quota for **every selected OAuth account** (at most 4 concurrent requests). |
-   | `agy-auth current` | None. With `--refresh`, refreshes live plan and quota for the active OAuth account. |
-   | `agy-auth details <account>` | None. With `--refresh`, refreshes live plan and quota for the selected OAuth account. |
-   | `agy-auth auto` | Refreshes live plan and quota for every OAuth account whose cached reading is over ten minutes old, then may switch. `--offline` ranks on cached readings instead. |
+   | `agy-auth add` | Contacts Google userinfo to confirm which account Antigravity is signed in to. If the session ran out, it is renewed first through Google's token endpoint. Adding an API key, service account, or ADC makes no request. |
+   | `agy-auth list`, `agy-auth auto` | Reads live plan and quota for **every saved OAuth account** (at most 8 accounts at a time). |
+   | `agy-auth switch`, `agy-auth details`, `agy-auth remove` without an account | Opens a picker, which reads live plan and quota for **every saved OAuth account** first. |
+   | `agy-auth current`, `agy-auth details <account>` | Reads live plan and quota for that OAuth account. |
+   | `agy-auth switch <account>`, `agy-auth -` | No quota request. If Antigravity holds a sign-in that `agy-auth` has not saved, contacts Google userinfo (and the token endpoint, if the sign-in ran out) to save it before the switch replaces it. `agy-auth auto` does the same when it switches. |
    | `agy-auth doctor` | Optional reachability probe; suppressed with `--offline`. |
    | `agy-auth update` | Asks `registry.npmjs.org` for the latest version number, then runs `brew upgrade` or `npm install --global` when one is newer. `--check` and `--json` never install. |
    | every other command | No network request. |
 
-   - Without `--refresh` or `--check`, `list`, `current`, and `details` render cached data and make no request.
+   - With `--offline`, `list`, `current`, `details`, `auto`, and the pickers show saved readings and make no quota request.
    - Non-OAuth accounts (API key, service account, ADC) are never quota-probed.
-   - A refresh failure is non-fatal: `agy-auth` prints one warning and shows the cached values.
+   - A failed reading is non-fatal: `agy-auth` prints one warning and shows the reason in place of the numbers.
 
-6. **Cached Quota Can Be Absent or Stale**:
-   Cached plan and quota are a convenience, not a guarantee. An account that has never been refreshed shows `-`. A window whose reset instant has passed is shown as `stale`, never as its old percentage and never optimistically as `100%`: only a live refresh can say what the new window holds.
+6. **Saved Readings Appear Only With `--offline`**:
+   Each successful reading is saved in the registry. Saved readings are shown only when you pass `--offline`. An account that was never read shows `-`. A window whose reset time has passed is shown as `stale`, never as its old percentage and never as `100%`, because only a live reading can say what the new window holds.
 
-   The quota endpoints may return `429 RESOURCE_EXHAUSTED` while `loadCodeAssist` returns HTTP 200 without a recognized quota window. When any related contract returns a valid HTTP 200 but no quota window can be parsed, `agy-auth` reports `quota-unavailable`, preserves the cached quota and credential status, and displays `-` when no quota cache exists. An explicit current plan or project returned by `loadCodeAssist` may still update that account metadata.
+   The quota endpoints may return `429 RESOURCE_EXHAUSTED` while `loadCodeAssist` returns HTTP 200 without a recognized quota window. When any related contract returns a valid HTTP 200 but no quota window can be parsed, `agy-auth` reports `quota-unavailable`, shows `no data` for the account, and keeps its saved reading and credential status in the registry. An explicit current plan or project returned by `loadCodeAssist` may still update that account metadata.
+
+   Google can refuse an account until its owner verifies it. `agy-auth` reports `verification-required`, shows `verify` for the account, and shows Google's link in `agy-auth details <account>`. The link is shown only when it leads to `accounts.google.com`, and `agy-auth` never opens it.
 
 7. **Recovering an Expired or Under-Scoped Account**:
    An imported Antigravity session is renewed with Antigravity's own OAuth client, so an access token that has merely expired is usually replaced without you doing anything. A refresh token that Google no longer honours, or a session missing the scopes the quota contracts want, cannot be repaired that way and needs a fresh sign-in.
 
-   - A refresh token Google no longer honours leaves the account reported as `expired`. Sign in again through the Antigravity application, then run `agy-auth add`.
-   - A token that the quota service rejects for missing scopes is reported as `needs-reauth`. Sign in again through Antigravity, then run `agy-auth add`.
+   - A refresh token Google no longer honours leaves the account reported as `expired`. Run `agy-auth login` and choose that account.
+   - A token that the quota service rejects for missing scopes is reported as `needs-reauth`. Run `agy-auth login` and choose that account.
    - If you have your own OAuth client, set `AGY_OAUTH_CLIENT_ID` (and `AGY_OAUTH_CLIENT_SECRET` if your client requires one) and `agy-auth` will refresh expired tokens itself or authenticate via `agy-auth login`, storing a rotated refresh token when Google issues one.
    - Quota refresh never writes Antigravity's token file or Apple Keychain. Only `agy-auth switch` applies stored credentials to external state.
 

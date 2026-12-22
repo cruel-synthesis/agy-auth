@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { ANTIGRAVITY_OAUTH_CLIENT, getOAuthClientConfig } from '../src/core/oauth-config.js';
-import { applyCheckResults, applyQuotaResult, applyQuotaResults } from '../src/core/quota-apply.js';
+import { applyQuotaResult, applyQuotaResults } from '../src/core/quota-apply.js';
 import {
   QUOTA_REFRESH_CONCURRENCY,
   QuotaClient,
@@ -14,7 +14,6 @@ import {
 } from '../src/core/quota.js';
 import { RegistryManager } from '../src/core/registry.js';
 import { Account, Registry } from '../src/core/types.js';
-import { VerificationResult, Verifier } from '../src/core/verifier.js';
 import { blockingStatusLabel, formatQuotaCell, quotaSummaryLines } from '../src/ui/format.js';
 import { renderAccountsTable } from '../src/ui/table.js';
 import { TestEnv, setupTestEnvironment } from './test-utils.js';
@@ -847,7 +846,7 @@ describe('Environment-gated OAuth refresh', () => {
 });
 
 describe('Bounded multi-account refresh', () => {
-  it('never exceeds four concurrent requests and survives per-account failures', async () => {
+  it('never exceeds the concurrency limit and survives per-account failures', async () => {
     let inFlight = 0;
     let peak = 0;
     const fetchFn = (async (input: string | URL | Request) => {
@@ -1012,6 +1011,12 @@ describe('Registry integration', () => {
         quotaCheckedAt: 1_700_000_000_000,
         discoveredProject: 'discovered-project',
       },
+      observedToken: new TokenUpdate(
+        account.credentials?.keychainPayload?.token as {
+          access_token: string;
+          refresh_token: string;
+        }
+      ),
       tokenUpdate: new TokenUpdate({
         access_token: 'fresh-access-token',
         refresh_token: 'rotated-refresh-token',
@@ -1030,11 +1035,11 @@ describe('Registry integration', () => {
     expect(stored.credentials?.keychainPayload?.token.access_token).toBe('fresh-access-token');
     expect(stored.credentials?.keychainPayload?.token.refresh_token).toBe('rotated-refresh-token');
     expect(stored.email).toBe(account.email);
-    expect(stored.updatedAt).toBeGreaterThan(account.updatedAt);
+    // A reading is not a change to the account, so a switch in progress stays valid.
+    expect(stored.updatedAt).toBe(account.updatedAt);
 
-    // Replaying the same (now stale) result must not touch the account again.
+    // The sign-in has moved on, so replaying the same result must not undo it.
     expect(await applyQuotaResults(registry, [refresh])).toBe(0);
-    expect(registry.getAccounts()[0].updatedAt).toBe(stored.updatedAt);
   });
 
   it('creates no backup churn for routine quota refreshes', async () => {
@@ -1141,107 +1146,6 @@ describe('Registry integration', () => {
     expect(stored.quotaCheckedAt).toBe(1_700_000_000_000);
   });
 
-  it('gives quota precedence only for decisive outcomes during list --check', async () => {
-    const oauth = oauthAccount({
-      id: 'oauth1',
-      email: 'oauth@example.com',
-      status: 'valid',
-    });
-    const apiKey: Account = {
-      id: 'api1',
-      email: 'api@example.com',
-      authType: 'api-key',
-      status: 'unverified',
-      credentials: { apiKey: 'synthetic-api-key' },
-      createdAt: Date.now() - 1000,
-      updatedAt: Date.now() - 1000,
-    };
-    writeRegistry({
-      schemaVersion: 3,
-      activeAccountId: 'oauth1',
-      previousAccountId: null,
-      accounts: [oauth, apiKey],
-      settings: { defaultLocation: 'global' },
-    } satisfies Registry);
-
-    const registry = new RegistryManager();
-    const verifications = new Map<string, VerificationResult>([
-      [
-        'oauth1',
-        {
-          status: 'unverified',
-          verification: { checkedAt: Date.now(), source: 'local', message: 'local ok' },
-          observedUpdatedAt: oauth.updatedAt,
-        },
-      ],
-      [
-        'api1',
-        {
-          status: 'valid',
-          verification: { checkedAt: Date.now(), source: 'remote', message: 'verified' },
-          observedUpdatedAt: apiKey.updatedAt,
-        },
-      ],
-    ]);
-
-    // A local-only `unverified` result and a transport failure must not erase a
-    // stronger status already established for the profile.
-    await applyCheckResults(
-      registry,
-      verifications,
-      new Map([
-        [
-          'oauth1',
-          {
-            result: {
-              accountId: 'oauth1',
-              observedUpdatedAt: oauth.updatedAt,
-              ok: false,
-              reason: 'network-error' as const,
-            },
-          },
-        ],
-      ])
-    );
-
-    let accounts = registry.getAccounts();
-    expect(accounts.find((a) => a.id === 'oauth1')?.status).toBe('valid');
-    expect(accounts.find((a) => a.id === 'api1')?.status).toBe('valid');
-
-    // A decisive scope failure does override it.
-    const refreshed = registry.getAccounts().find((a) => a.id === 'oauth1') as Account;
-    await applyCheckResults(
-      registry,
-      new Map([
-        [
-          'oauth1',
-          {
-            status: 'unverified' as const,
-            verification: { checkedAt: Date.now(), source: 'local', message: 'local ok' },
-            observedUpdatedAt: refreshed.updatedAt,
-          },
-        ],
-      ]),
-      new Map([
-        [
-          'oauth1',
-          {
-            result: {
-              accountId: 'oauth1',
-              observedUpdatedAt: refreshed.updatedAt,
-              ok: false,
-              reason: 'scope-insufficient' as const,
-              status: 'needs-reauth' as const,
-            },
-          },
-        ],
-      ])
-    );
-
-    accounts = registry.getAccounts();
-    expect(accounts.find((a) => a.id === 'oauth1')?.status).toBe('needs-reauth');
-  });
-
   it('rejects a quota result for an account that no longer exists', () => {
     const draft: Registry = {
       schemaVersion: 3,
@@ -1255,15 +1159,6 @@ describe('Registry integration', () => {
         result: { accountId: 'gone', observedUpdatedAt: 1, ok: true, status: 'valid' },
       })
     ).toBe(false);
-  });
-
-  it('verifies OAuth profiles locally without any quota request', async () => {
-    const result = await Verifier.verifyAccount(oauthAccount(), {
-      fetchFn: (() => {
-        throw new Error('OAuth verification must not make network requests');
-      }) as unknown as typeof fetch,
-    });
-    expect(result.status).toBe('unverified');
   });
 });
 

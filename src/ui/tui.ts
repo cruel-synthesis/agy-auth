@@ -1,12 +1,26 @@
 import readline from 'node:readline';
 import { CancellationError, UsageError } from '../core/errors.js';
 import { Account } from '../core/types.js';
+import type { UsageFailures } from './format.js';
 import { renderSelectMenu } from './table.js';
 
 interface PromptSelectOptions {
   input?: NodeJS.ReadableStream & { setRawMode?: (mode: boolean) => void; isTTY?: boolean };
   output?: NodeJS.WritableStream;
   maxWidthOverride?: number;
+  failures?: UsageFailures;
+}
+
+/** The row for a typed number (1-based) or part of an alias or address; -1 for none. */
+function findTyped(accounts: Account[], typed: string): number {
+  if (/^\d+$/.test(typed)) {
+    const row = Number(typed);
+    if (row >= 1 && row <= accounts.length) return row - 1;
+  }
+  const needle = typed.toLowerCase();
+  return accounts.findIndex(
+    (a) => a.alias?.toLowerCase().includes(needle) || a.email.toLowerCase().includes(needle)
+  );
 }
 
 export async function promptSelectAccount(
@@ -38,7 +52,9 @@ export async function promptSelectAccount(
         selectedIndex,
         typedBuffer,
         message,
-        options.maxWidthOverride
+        options.maxWidthOverride,
+        options.failures,
+        output.rows
       );
       if (previousLineCount > 0) {
         output.write(`\x1b[${previousLineCount}A\x1b[0J`);
@@ -136,20 +152,13 @@ export async function promptSelectAccount(
           render();
         }, 1500);
 
-        // Check if typedBuffer is a number (1-based)
-        const num = parseInt(typedBuffer, 10);
-        if (!Number.isNaN(num) && num >= 1 && num <= accounts.length) {
-          selectedIndex = num - 1;
-        } else {
-          // Substring search on alias or email
-          const needle = typedBuffer.toLowerCase();
-          const matchIdx = accounts.findIndex(
-            (a) => a.alias?.toLowerCase().includes(needle) || a.email.toLowerCase().includes(needle)
-          );
-          if (matchIdx >= 0) {
-            selectedIndex = matchIdx;
-          }
+        let match = findTyped(accounts, typedBuffer);
+        if (match < 0 && /^\d+$/.test(typedBuffer)) {
+          // "3" then "5" with twelve accounts means 5, not a missing 35.
+          typedBuffer = _str;
+          match = findTyped(accounts, typedBuffer);
         }
+        if (match >= 0) selectedIndex = match;
         render();
       }
     };

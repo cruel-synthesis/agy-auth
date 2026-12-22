@@ -2,6 +2,38 @@
 
 All notable changes to `@cruel-synthesis/agy-auth` will be documented in this file.
 
+## 0.2.0 - 2026-12-22
+
+### Changed
+
+- `list`, `current`, `details`, `auto` and the account pickers now read plan and quota from Google every time. A plain `list` used to show the last saved reading, however old it was.
+- An account that cannot be read shows the reason (`expired`, `verify`, `no data` or `no answer`) in place of its old numbers. `--json` leaves `rateLimit` and `quotaCheckedAt` out for it.
+- `agy-auth switch <account>` and `agy-auth -` still switch at once, with no quota request.
+- Readings run for up to 8 accounts at a time, up from 4.
+- An alias can no longer be only digits, because a number selects an account by its row.
+
+### Added
+
+- `--offline` on `list`, `current`, `details`, `switch` and `remove`, to see saved readings with no request. `auto` already had it.
+- If Google wants an account verified before it answers, `agy-auth` says so, and `details` shows the link to Google's page.
+
+### Removed
+
+- `--refresh` on `list`, `current` and `details`, and `list --check`. Every reading is live now, so neither has a purpose. Scripts that pass them get a usage error (exit code 2).
+
+### Fixed
+
+- Gemini quota showed `-` for accounts where Google reports it only per model.
+- A switch could discard a sign-in that Antigravity held and `agy-auth` had not saved. It is saved first now.
+- `add` failed about an hour after the Antigravity sign-in, when its access token had run out. The token is renewed now.
+- A temporary error during token renewal marked an account as `expired`.
+- A switch or a rename during a reading could discard the reading, and a reading could make a switch fail.
+- Switching to an account without a Google Cloud project left the previous account's project in Antigravity's settings.
+- `import --overwrite` kept the old record of which OAuth client a sign-in belongs to, so the imported sign-in could not be renewed.
+- `update` reported success when Homebrew did not have the new version yet.
+- The account picker drew over itself in small terminals, and could not select a two-digit row reliably.
+- `doctor` warned about an expired session that Antigravity renews by itself, and about an empty `settings.json`.
+
 ## 0.1.2 - 2026-10-14
 
 ### Added

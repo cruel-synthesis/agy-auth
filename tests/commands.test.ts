@@ -175,7 +175,7 @@ describe('Command Modules Behavioral & Regression Suite', () => {
     ).rejects.toThrow(/at most one credential type/i);
   });
 
-  it('executes listCommand in text and JSON modes with active and check filters', async () => {
+  it('executes listCommand in text and JSON modes with active and offline filters', async () => {
     const registry = new RegistryManager();
     const acc = registry.addOrUpdateAccount({
       email: 'list-user@example.com',
@@ -192,7 +192,7 @@ describe('Command Modules Behavioral & Regression Suite', () => {
     try {
       await listCommand({ json: true });
       await listCommand({ active: true, json: false });
-      await listCommand({ check: true, json: false });
+      await listCommand({ offline: true, json: false });
       expect(logSpy).toHaveBeenCalled();
     } finally {
       logSpy.mockRestore();

@@ -37,7 +37,10 @@ function checkSessionStore(): CheckResult {
     tokenState.status === 'found' ? tokenState.payload?.token.expiry : undefined;
   const selectedExpiryMs = selectedExpiry ? Date.parse(selectedExpiry) : Number.NaN;
 
-  if (Number.isFinite(selectedExpiryMs) && selectedExpiryMs <= Date.now()) {
+  // An access token lasts about an hour; Antigravity renews it by itself.
+  const renewable = tokenState.status === 'found' && tokenState.payload?.token.refresh_token;
+
+  if (!renewable && Number.isFinite(selectedExpiryMs) && selectedExpiryMs <= Date.now()) {
     const source = tokenState.source === 'keyring' ? 'system Keychain' : 'token file';
     return {
       name,
@@ -296,7 +299,8 @@ export async function doctorCommand(options: DoctorOptions = {}): Promise<void> 
       if (content === null) {
         throw new Error('settings.json changed while it was being opened.');
       }
-      JSON.parse(content.toString('utf-8'));
+      const raw = content.toString('utf-8');
+      if (raw.trim()) JSON.parse(raw);
       checks.push({
         name: 'Antigravity Settings File',
         status: 'ok',

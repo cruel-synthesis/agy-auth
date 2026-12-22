@@ -1,3 +1,4 @@
+import type { QuotaFailureReason } from '../core/quota.js';
 import { Account, AccountStatus, AuthType, RateLimitWindow } from '../core/types.js';
 import { colors, quotaColor } from './theme.js';
 
@@ -139,6 +140,20 @@ export function blockingStatusLabel(status: AccountStatus | undefined): string |
   }
 }
 
+/** Why each account has no current usage reading, by account ID. */
+export type UsageFailures = ReadonlyMap<string, QuotaFailureReason>;
+
+/**
+ * What the first usage cell says when a live reading failed. A failed sign-in
+ * is an account status, shown once in the PLAN column, so it adds nothing here.
+ */
+export function usageFailureLabel(reason: QuotaFailureReason): string {
+  if (reason === 'network-error') return 'no answer';
+  if (reason === 'quota-unavailable') return 'no data';
+  if (reason === 'verification-required') return 'verify';
+  return '-';
+}
+
 export interface QuotaCell {
   /** Compact form for a table cell. */
   text: string;
@@ -207,9 +222,17 @@ export function detailLine(label: string, value: string): string {
 
 /**
  * Plan and quota block shared by `current` and `details` so the two views can
- * never drift apart. Windows with no cached data render as `-`.
+ * never drift apart. Windows with no data render as `-`, and so does every
+ * window when the live reading `failed`: an old number is not an answer.
  */
-export function quotaSummaryLines(account: Account, nowMs: number = Date.now()): string[] {
+export function quotaSummaryLines(
+  account: Account,
+  {
+    failed = false,
+    verifyUrl,
+    nowMs = Date.now(),
+  }: { failed?: boolean; verifyUrl?: string; nowMs?: number } = {}
+): string[] {
   const lines = [detailLine('Plan', account.plan?.trim() || formatPlan(account))];
 
   const windows: [string, RateLimitWindow | undefined][] = [
@@ -220,14 +243,14 @@ export function quotaSummaryLines(account: Account, nowMs: number = Date.now()):
   ];
 
   for (const [label, window] of windows) {
-    const cell = formatQuotaCell(window, nowMs);
+    const cell = formatQuotaCell(failed ? undefined : window, nowMs);
     let value: string;
     switch (cell.state) {
       case 'unknown':
         value = colors.dim('-');
         break;
       case 'stale':
-        value = colors.yellow('stale (window elapsed; refresh to update)');
+        value = colors.yellow('stale (window elapsed since this was saved)');
         break;
       default: {
         const remaining = cell.remaining ?? 0;
@@ -239,6 +262,7 @@ export function quotaSummaryLines(account: Account, nowMs: number = Date.now()):
     lines.push(detailLine(label, value));
   }
 
+  if (verifyUrl) lines.push(detailLine('Verify at', verifyUrl));
   lines.push(
     detailLine(
       'Quota check',

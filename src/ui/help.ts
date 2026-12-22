@@ -10,8 +10,9 @@ type CommandRow = [command: string, description: string, common?: true];
 const ALL_ACCOUNT_COMMANDS: CommandRow[] = [
   ['add', 'Add the account signed in to Antigravity', true],
   ['login', 'Sign in to another Google account in a browser', true],
-  ['list', 'Show saved accounts, plan and quota', true],
-  ['switch [account]', 'Switch to a saved account', true],
+  ['list', 'Show every account with its latest usage', true],
+  ['switch', 'Pick an account from the same list', true],
+  ['switch <account>', 'Switch straight to an account', true],
   ['switch -', 'Switch back to the previous account', true],
   ['auto', 'Switch to the account with the most quota at risk', true],
   ['current', 'Show the account in use', true],
@@ -80,8 +81,8 @@ export function printTopLevelHelp(all = false): void {
   console.log('');
   console.log('  Live plan and quota reporting is experimental: it uses undocumented Antigravity');
   console.log("  endpoints that may change without notice, and Google's terms may not allow it.");
-  console.log('  `list`, `current` and `details` show cached data unless given `--refresh`;');
-  console.log('  `auto` refreshes unless given `--offline`. `switch` never uses the network.');
+  console.log('  Every command that shows usage reads it live; `--offline` shows saved usage');
+  console.log('  instead. `switch <account>` makes no request.');
   console.log('');
   console.log("  Sign-in and renewal use Antigravity's own OAuth client, the only one Google");
   console.log('  answers with a plan and a quota. Set AGY_OAUTH_CLIENT_ID to use your own');

@@ -179,6 +179,11 @@ export function checkInputLength(
 
 /** Refuses an alias the account schema would reject, before anything is saved. */
 export function checkAlias(alias: string): void {
+  if (/^\d+$/.test(alias)) {
+    throw new UsageError(
+      `Invalid alias '${alias}': a number selects an account by its row in \`agy-auth list\`.`
+    );
+  }
   if (!AccountSchema.shape.alias.safeParse(alias).success) {
     throw new UsageError(
       `Invalid alias '${alias}': use up to 32 letters, digits, _ or -, starting with a letter or digit.`

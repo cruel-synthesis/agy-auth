@@ -24,12 +24,12 @@ interface LoginServices {
 function printSavedAccount(account: Account, isNew: boolean, isActive: boolean): void {
   const action = isNew ? 'Account added successfully' : 'Account updated successfully';
   console.log(`\n  ${marks.ok} ${action}: ${colors.green(formatAccountShort(account))}`);
-  if (isActive) {
-    console.log('  It is the account in use.\n');
-    return;
-  }
+  const command = colors.cyan(`agy-auth switch "${account.alias || account.email}"`);
+  // Signing in saves the account here; only a switch hands it to Antigravity.
   console.log(
-    `  Run ${colors.cyan(`agy-auth switch "${account.alias || account.email}"`)} to activate it.\n`
+    isActive
+      ? `  It is the account in use. Run ${command} to give Antigravity the new sign-in.\n`
+      : `  Run ${command} to activate it.\n`
   );
 }
 

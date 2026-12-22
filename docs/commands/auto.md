@@ -10,12 +10,12 @@ agy-auth best [options]
 Options:
 
 - `-n, --dry-run`: Show the ranking and the choice without switching
-- `--offline`: Decide from cached quota only; make no network request
+- `--offline`: Decide on saved usage; make no network request
 - `-j, --json`: Output as JSON
 - `-h, --help`: Show this help
 
-Without `--offline`, `auto` first refreshes live quota for every OAuth account
-whose saved reading is over ten minutes old, then ranks them.
+`auto` first reads live quota for every OAuth account, then ranks them. An
+account that could not be read is not ranked on its old reading.
 
 ## How the choice is made
 
@@ -50,8 +50,8 @@ has room.
 Excluded from the running:
 
 - accounts needing a fresh sign-in, and anything that is not an OAuth account
-- accounts with no current 5-hour reading, including windows whose reset has
-  already passed - a lapsed window says nothing about present usage
+- accounts with no current 5-hour reading: the live reading failed or, with
+  `--offline`, the saved window has already reset and says nothing about now
 - accounts with less than 10% of the 5-hour allowance left, which cannot carry a
   working stint however urgent their week
 - accounts whose measured week is spent, until it resets

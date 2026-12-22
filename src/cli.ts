@@ -72,10 +72,9 @@ export function createCli(): Command {
   program
     .command('list')
     .alias('ls')
-    .description('Show saved accounts, plan and quota')
+    .description('Show every account with its plan and latest usage')
     .option('-a, --active', 'Show only the active account')
-    .option('-r, --refresh', 'Fetch live plan and quota from Google before showing')
-    .option('-c, --check', 'Also verify each account can still sign in (implies --refresh)')
+    .option('--offline', 'Show saved usage; make no network request')
     .option('-j, --json', 'Output as JSON')
     .action(async (options) => {
       await listCommand(options);
@@ -85,8 +84,9 @@ export function createCli(): Command {
   program
     .command('switch')
     .alias('sw')
-    .description('Switch to a saved account (makes no network request)')
+    .description('Switch to a saved account, or pick one from a list with its latest usage')
     .argument('[query]', 'Account selector (number, alias, email, ID, or - for previous)')
+    .option('--offline', 'Show saved usage; make no network request')
     .option('-j, --json', 'Output as JSON')
     .action(async (query, options) => {
       await switchCommand(query, options);
@@ -98,7 +98,7 @@ export function createCli(): Command {
     .alias('best')
     .description('Switch to the account whose quota is most at risk of going to waste')
     .option('-n, --dry-run', 'Show the ranking and the choice without switching')
-    .option('--offline', 'Decide from cached quota only; make no network request')
+    .option('--offline', 'Decide on saved usage; make no network request')
     .option('-j, --json', 'Output as JSON')
     .action(async (options) => {
       await autoCommand(options);
@@ -109,7 +109,7 @@ export function createCli(): Command {
     .command('current')
     .alias('whoami')
     .description('Show the account in use')
-    .option('-r, --refresh', 'Fetch live plan and quota from Google before showing')
+    .option('--offline', 'Show saved usage; make no network request')
     .option('-j, --json', 'Output as JSON')
     .action(async (options) => {
       await currentCommand(options);
@@ -121,7 +121,7 @@ export function createCli(): Command {
     .alias('info')
     .description('Show everything stored for one account')
     .argument('[query]', 'Account selector (number, alias, email, ID)')
-    .option('-r, --refresh', 'Fetch live plan and quota from Google before showing')
+    .option('--offline', 'Show saved usage; make no network request')
     .option('-j, --json', 'Output as JSON')
     .action(async (query, options) => {
       await detailsCommand(query, options);
@@ -175,6 +175,7 @@ export function createCli(): Command {
     .argument('[selectors...]', 'Account selectors (number, alias, email, ID)')
     .option('--all', 'Remove all accounts')
     .option('-y, --yes', 'Skip confirmation prompt')
+    .option('--offline', 'Show saved usage; make no network request')
     .option('-j, --json', 'Output as JSON')
     .action(async (selectors, options) => {
       await removeCommand(selectors, options);

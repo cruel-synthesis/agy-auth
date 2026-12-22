@@ -57,7 +57,7 @@ An unreadable or corrupted Antigravity Keychain/token-file pair uses the `sessio
 
 ## Plan and Quota Fields
 
-The account object returned by `list`, `current`, `details`, and `switch` carries three **optional** quota fields. They are omitted when no cached value exists, so consumers must treat each field as possibly absent. The envelope stays at `schemaVersion: 1` and the registry at schema version `3`; these additions are backward-compatible.
+The account object returned by `list`, `current`, `details`, and `switch` carries three **optional** quota fields. They are omitted when there is no value, so consumers must treat each field as possibly absent. `list`, `current`, and `details` also omit `rateLimit` and `quotaCheckedAt` when the live reading failed, so a number in them is always current unless you passed `--offline`. `switch` reads no quota and returns the saved values. The envelope stays at `schemaVersion: 1` and the registry at schema version `3`; these additions are backward-compatible.
 
 ```json
 {
@@ -85,9 +85,9 @@ The account object returned by `list`, `current`, `details`, and `switch` carrie
 | `quotaCheckedAt` | integer epoch **milliseconds**, optional | Time of the last **successful** live quota fetch. Absent means never fetched. |
 | `rateLimit.<family>.<window>.usedPercent` | number `0..100` | Percentage **used**. The CLI renders remaining (`100 - usedPercent`). |
 | `rateLimit.<family>.<window>.windowMinutes` | positive integer | `300` for the 5-hour window, `10080` for the weekly window. |
-| `rateLimit.<family>.<window>.resetsAt` | integer epoch **seconds**, optional | When the window resets. A value in the past means the cached reading is stale; the CLI renders `stale`. |
+| `rateLimit.<family>.<window>.resetsAt` | integer epoch **seconds**, optional | When the window resets. A value in the past means the saved reading is stale; the CLI renders `stale`. |
 
-`<family>` is `gemini` or `claude` (the `claude` family covers Claude and GPT third-party models). `<window>` is `rate5h` or `rateWeekly`. Any family or window absent from the payload simply has no cached value.
+`<family>` is `gemini` or `claude` (the `claude` family covers Claude and GPT third-party models). `<window>` is `rate5h` or `rateWeekly`. Any family or window absent from the payload has no value.
 
 `status` may additionally be `needs-reauth`, meaning the token was explicitly rejected for insufficient scopes.
 
@@ -95,7 +95,7 @@ The account object returned by `list`, `current`, `details`, and `switch` carrie
 
 ## Quota Refresh Summary
 
-`list`, `current`, and `details` include a `data.quotaRefresh` object describing whether a live refresh was attempted and how it went. It is secret-free by construction.
+`list`, `current`, and `details` include a `data.quotaRefresh` object describing whether a live reading was attempted and how it went. It is secret-free by construction.
 
 ```json
 {
@@ -113,10 +113,10 @@ The account object returned by `list`, `current`, `details`, and `switch` carrie
 | Field | Meaning |
 |---|---|
 | `attempted` | `true` when at least one account was contacted. |
-| `offline` | `true` when no refresh was asked for (no `--refresh`, or `auto --offline`). |
-| `accounts[].reason` | Present only on failure. One of `not-applicable`, `token-expired`, `native-refresh-required`, `scope-insufficient`, `auth-failed`, `quota-unavailable`, `network-error`. |
+| `offline` | `true` when `--offline` was passed: the values are saved readings. |
+| `accounts[].reason` | Present only on failure. One of `not-applicable`, `token-expired`, `native-refresh-required`, `scope-insufficient`, `auth-failed`, `verification-required`, `quota-unavailable`, `network-error`. |
 
-A failed refresh does **not** fail the command: `ok` stays `true`, the cached values are returned, and `stderr` stays silent in JSON mode.
+A failed reading does **not** fail the command: `ok` stays `true`, that account comes without `rateLimit`, and `stderr` stays silent in JSON mode.
 
 ---
 

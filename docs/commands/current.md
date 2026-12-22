@@ -11,6 +11,6 @@ agy-auth whoami [options]
 
 Options:
 
-- `-r, --refresh`: Fetch live plan and quota from Google before showing
+- `--offline`: Show saved usage; make no network request
 - `-j, --json`: Output as JSON
 - `-h, --help`: Show this help

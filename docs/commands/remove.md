@@ -15,6 +15,7 @@ Options:
 
 - `--all`: Remove all accounts
 - `-y, --yes`: Skip confirmation prompt. Required with `--json` and when stdin is not a terminal
+- `--offline`: Show saved usage in the account picker; make no network request
 - `-j, --json`: Output as JSON
 - `-h, --help`: Show this help
 

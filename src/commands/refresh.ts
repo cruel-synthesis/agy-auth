@@ -1,3 +1,4 @@
+import { applyQuotaResults } from '../core/quota-apply.js';
 import {
   QuotaClient,
   QuotaFailureReason,
@@ -6,106 +7,150 @@ import {
   QuotaRefreshSummary,
   summarizeQuotaRefresh,
 } from '../core/quota.js';
-import { Account, needsSignIn } from '../core/types.js';
+import { RegistryManager } from '../core/registry.js';
+import { Account } from '../core/types.js';
+import { UsageFailures } from '../ui/format.js';
+import { colors } from '../ui/theme.js';
+import { promptSelectAccount } from '../ui/tui.js';
 
 const REASON_TEXT: Record<QuotaFailureReason, string> = {
   'not-applicable': 'no usable OAuth token on the account',
-  'native-refresh-required':
-    'Antigravity owns this session; sign in through Antigravity, then run `agy-auth add`',
-  'token-expired': 'token expired; sign in through Antigravity, then run `agy-auth add`',
-  'scope-insufficient':
-    'token is missing the required scopes; sign in through Antigravity, then run `agy-auth add`',
-  'auth-failed':
-    'authentication was rejected; sign in through Antigravity, then run `agy-auth add`',
+  'native-refresh-required': 'the sign-in expired; run `agy-auth login` to renew it',
+  'token-expired': 'the sign-in expired; run `agy-auth login` to renew it',
+  'scope-insufficient': 'the sign-in is missing required scopes; run `agy-auth login` to renew it',
+  'auth-failed': 'the sign-in was rejected; run `agy-auth login` to renew it',
+  'verification-required':
+    'Google wants the account verified first; `agy-auth details <account>` shows the link',
   'quota-unavailable': 'the service did not return recognized quota data',
   'network-error': 'network or service error',
 };
 
-function describeQuotaFailure(reason: QuotaFailureReason | undefined): string {
-  return reason ? REASON_TEXT[reason] : 'unknown error';
+/** The flags every command that shows usage takes. */
+export interface UsageOptions {
+  json?: boolean;
+  /** Show saved usage and make no request. */
+  offline?: boolean;
+  quotaOptions?: QuotaOptions;
 }
 
-interface QuotaRefreshOutcome {
-  refreshes: QuotaRefresh[];
+export interface UsageRefresh {
   summary: QuotaRefreshSummary;
-  /** One concise warning, without a `Warning:` prefix, present only when a refresh failed. */
+  /** Accounts with no current reading, which must not be shown with their old one. */
+  failures: UsageFailures;
+  /** Google's verification page, by account ID, for accounts it wants verified. */
+  verifyUrls: ReadonlyMap<string, string>;
+  /**
+   * One concise warning, without a `Warning:` prefix. Accounts that need a new
+   * sign-in are left out when several were read: their row already says so.
+   */
   warning?: string;
 }
 
-/** Live quota only applies to OAuth accounts; nothing else is contacted. */
-export function selectRefreshable(accounts: Account[]): Account[] {
-  return accounts.filter((account) => account.authType === 'oauth');
-}
-
-/** How long a live quota reading is treated as current. */
-export const QUOTA_CACHE_TTL_MS = 10 * 60 * 1000;
-
-/**
- * A window that reset since it was read describes a period that is over. Its
- * usage number is no longer a reading of anything, whatever the cache TTL says.
- * A reset time already past when it was read says nothing new, so it waits for
- * the TTL like any other reading.
- */
-function hasElapsedWindow(account: Account, nowMs: number): boolean {
-  const readAtMs = account.quotaCheckedAt ?? 0;
-  return [account.rateLimit?.gemini, account.rateLimit?.claude].some((family) =>
-    [family?.rate5h, family?.rateWeekly].some((window) => {
-      if (window?.resetsAt === undefined) return false;
-      const resetMs = window.resetsAt * 1000;
-      return resetMs >= readAtMs && nowMs >= resetMs;
-    })
+function describeFailures(accounts: Account[], refreshes: QuotaRefresh[]): string | undefined {
+  const failed = refreshes.filter(
+    ({ result }) => !result.ok && (refreshes.length === 1 || result.status === undefined)
   );
-}
+  if (failed.length === 0) return undefined;
 
-/**
- * The accounts an ordinary read contacts: every OAuth account whose reading has
- * aged out or has outlived its own reset time, not just the active one - the
- * table shows them all, so a row that is never refreshed is never right.
- * Accounts already known to need a fresh sign-in are left alone; they would
- * spend a round trip each time to learn nothing. `list --check` still asks about
- * every account.
- */
-export function selectStale(accounts: Account[]): Account[] {
-  const nowMs = Date.now();
-  const cutoff = nowMs - QUOTA_CACHE_TTL_MS;
-  return selectRefreshable(accounts).filter(
-    (account) =>
-      !needsSignIn(account) &&
-      ((account.quotaCheckedAt ?? 0) <= cutoff || hasElapsedWindow(account, nowMs))
+  const reasons = new Set(
+    failed.map(({ result }) => REASON_TEXT[result.reason ?? 'network-error'])
   );
+  const account = accounts.find((a) => a.id === failed[0].result.accountId);
+  const who =
+    failed.length === 1
+      ? account?.alias || account?.email
+      : `${failed.length} of ${refreshes.length} accounts`;
+  return `Could not get live usage for ${who} (${[...reasons].join('; ')}).`;
+}
+
+/** A transient line on stderr, so a pause before the table is explained. */
+function showProgress(count: number): () => void {
+  if (!process.stderr.isTTY) return () => {};
+  process.stderr.write(
+    colors.dim(`  Fetching latest usage for ${count} account${count === 1 ? '' : 's'}...`)
+  );
+  return () => process.stderr.write('\r\x1b[2K');
 }
 
 /**
- * Best-effort live refresh for the given accounts. Failures are reported, never
- * thrown: the caller still renders whatever cached data exists.
+ * Read live usage for the given accounts and save it.
+ *
+ * Every command that shows usage goes through here first, so the numbers on
+ * screen are always from now. Failures are reported, never thrown. Only OAuth
+ * accounts have live usage; nothing else is contacted.
  */
-export async function refreshQuota(
+export async function refreshUsage(
+  registry: RegistryManager,
   accounts: Account[],
-  options: QuotaOptions = {}
-): Promise<QuotaRefreshOutcome> {
-  const targets = selectRefreshable(accounts);
-  const refreshes = [...(await QuotaClient.refreshAccountQuotas(targets, options)).values()];
-
-  const failed = refreshes.filter((refresh) => !refresh.result.ok);
-  let warning: string | undefined;
-
-  if (failed.length === 1) {
-    const account = targets.find((a) => a.id === failed[0].result.accountId);
-    warning =
-      `Could not refresh live quota for ${account?.alias || account?.email || failed[0].result.accountId} ` +
-      `(${describeQuotaFailure(failed[0].result.reason)}). Showing cached quota where available.`;
-  } else if (failed.length > 1) {
-    const reasons = [...new Set(failed.map((f) => describeQuotaFailure(f.result.reason)))].join(
-      '; '
-    );
-    warning =
-      `Could not refresh live quota for ${failed.length} of ${refreshes.length} accounts ` +
-      `(${reasons}). Showing cached quota where available.`;
+  options: UsageOptions = {}
+): Promise<UsageRefresh> {
+  const targets = options.offline ? [] : accounts.filter((a) => a.authType === 'oauth');
+  if (targets.length === 0) {
+    return {
+      summary: summarizeQuotaRefresh(Boolean(options.offline), []),
+      failures: new Map(),
+      verifyUrls: new Map(),
+    };
   }
 
+  const clearProgress = options.json ? () => {} : showProgress(targets.length);
+  let refreshes: QuotaRefresh[];
+  try {
+    refreshes = [
+      ...(await QuotaClient.refreshAccountQuotas(targets, options.quotaOptions)).values(),
+    ];
+  } finally {
+    clearProgress();
+  }
+  await applyQuotaResults(registry, refreshes);
+
+  const warning = describeFailures(targets, refreshes);
   return {
-    refreshes,
     summary: summarizeQuotaRefresh(false, refreshes),
+    failures: new Map(
+      refreshes
+        .filter(({ result }) => !result.ok)
+        .map(({ result }) => [result.accountId, result.reason ?? 'network-error'])
+    ),
+    verifyUrls: new Map(
+      refreshes.flatMap(({ result, verifyUrl }) =>
+        verifyUrl ? [[result.accountId, verifyUrl]] : []
+      )
+    ),
     ...(warning ? { warning } : {}),
   };
+}
+
+/**
+ * The account without its saved usage when no live reading replaced it. A
+ * script reading `rateLimit` must not take an old number for the current one.
+ */
+export function withCurrentUsage(account: Account, { failures }: UsageRefresh): Account {
+  if (!failures.has(account.id)) return account;
+  return { ...account, rateLimit: undefined, quotaCheckedAt: undefined };
+}
+
+export function printWarning(warning: string | undefined): void {
+  if (warning) console.error(colors.yellow(`  Warning: ${warning}`));
+}
+
+/** Let the user pick one of `accounts` from a table of their live usage. */
+export async function pickAccount(
+  registry: RegistryManager,
+  accounts: Account[],
+  message: string,
+  options: UsageOptions = {}
+): Promise<{ account: Account; usage: UsageRefresh } | null> {
+  const usage = await refreshUsage(registry, accounts, options);
+  printWarning(usage.warning);
+
+  const { accounts: fresh, activeAccountId } = registry.getRegistry();
+  const ids = new Set(accounts.map((a) => a.id));
+  const account = await promptSelectAccount(
+    fresh.filter((a) => ids.has(a.id)),
+    activeAccountId,
+    message,
+    { failures: usage.failures }
+  );
+  return account ? { account, usage } : null;
 }

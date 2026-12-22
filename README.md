@@ -25,8 +25,8 @@ Antigravity signs in to one Google account at a time. If you have a work account
 
 - **switches in one command**, by alias, email or number, or from an arrow-key picker;
 - **switches back** to the previous account with `agy-auth -`, like `cd -`;
-- **shows every account together**: plan, 5-hour and weekly quota for Gemini and Claude, and when each resets;
-- **makes no network request to switch.** A switch rewrites Antigravity's local session and nothing else.
+- **shows every account together, always up to date**: plan, 5-hour and weekly quota for Gemini and Claude, and when each resets, read from Google each time you look;
+- **switches without asking Google.** `agy-auth switch work` rewrites Antigravity's local session and does not wait for a quota reading.
 
 Think of it as `gcloud config configurations`, but for Antigravity.
 
@@ -65,17 +65,18 @@ agy-auth login --alias work
 
 # 3. Switch
 agy-auth switch work        # by alias, email, or the number shown in `list`
-agy-auth switch             # pick from a list
+agy-auth switch             # pick from a list with everyone's latest quota
 agy-auth -                  # back to the previous account
 ```
 
 Then see where you stand:
 
 ```bash
-agy-auth list               # every account, from the last saved reading
-agy-auth list --refresh     # fetch live plan and quota first
+agy-auth list               # every account with its latest quota
 agy-auth current            # the account in use
 ```
+
+Every list is live. If an account cannot be read, its row says why (`expired`, `verify`, `no answer`) and shows no numbers, so an old reading never passes for a current one. If you do not want the request, add `--offline` to see the saved readings instead.
 
 ## What a switch changes
 
@@ -91,7 +92,7 @@ Each switch is journaled: the files it touches are snapshotted first and put bac
 
 ## Let it choose
 
-`agy-auth auto` ranks your accounts and switches to the one whose weekly quota is most likely to go unused before it resets. An account that is nearly spent is never chosen.
+`agy-auth auto` ranks your accounts and switches to the one whose weekly quota is most likely to go unused before it resets. An account with less than 10% of its 5-hour quota left is never chosen.
 
 ```bash
 agy-auth auto --dry-run     # show the ranking and the choice, switch nothing
@@ -114,14 +115,17 @@ Read Google's [Antigravity terms](https://antigravity.google/terms) before you u
 
 | Command | Network |
 |---|---|
-| `switch`, `-`, `list`, `current`, `details`, `remove`, `alias`, `project`, `model`, `export`, `import`, `clean` | None. They read and write local files only. |
-| `add` | One call to Google's `userinfo` endpoint to confirm which account the session belongs to. |
+| `list`, `current`, `details`, `auto`, and the picker that `switch`, `details` and `remove` open | Antigravity's undocumented quota endpoints, sent as the Antigravity app would send them, plus token renewal through Antigravity's client. `--offline` skips all of it. |
+| `switch <account>`, `-` | None, unless Antigravity holds a sign-in that `agy-auth` has not saved. Then it asks Google's `userinfo` endpoint whose it is and saves it first, so the switch does not lose it. |
+| `add` | One call to Google's `userinfo` endpoint to confirm which account the session belongs to, after renewing the session if it ran out. |
 | `login` | A browser sign-in using Antigravity's OAuth client. |
-| `list --refresh`, `current --refresh`, `details --refresh`, `list --check`, `auto` | Antigravity's undocumented quota endpoints, sent as the Antigravity app would send them, plus token renewal through Antigravity's client. Use `auto --offline` to rank on saved readings instead. |
 | `doctor` | One reachability request to a Google API, skipped with `--offline`. |
 | `update` | One request to `registry.npmjs.org` for the latest version number. |
+| `alias`, `project`, `model`, `export`, `import`, `clean`, `remove <account>` | None. They read and write local files only. |
 
-Live quota is **off unless you ask for it**, and it is experimental. The endpoints are undocumented and may change or vanish. When that happens, `agy-auth` says the quota is unavailable and keeps showing your last reading; it never invents a number.
+Live quota is **on by default**, and it is experimental. Each `list` reads every account you saved, so a longer list sends more requests. Google can ask for an account to be verified before it answers: `agy-auth details <account>` then shows the link to Google's page. The endpoints are undocumented and may change or vanish. When that happens, `agy-auth` says the quota is unavailable; it never invents a number.
+
+If you do not accept that risk for an account, use only `agy-auth switch <account>` and the `--offline` option, which never contact the quota endpoints.
 
 `agy-auth` is an independent project. It is **not affiliated with, endorsed by or supported by Google**.
 
@@ -148,12 +152,12 @@ On Linux and Windows, Antigravity may keep its sign-in in the system keyring, wh
 |---|---|
 | `agy-auth add` | Save the account Antigravity is signed in to |
 | `agy-auth login` | Sign in to another account in the browser, or renew a saved one |
-| `agy-auth list` (`ls`) | Show every account, plan and quota (`--refresh`, `--check`, `--active`, `--json`) |
-| `agy-auth switch [account]` (`sw`) | Switch by number, alias or email, or pick from a list |
+| `agy-auth list` (`ls`) | Show every account with its plan and latest quota (`--active`, `--offline`, `--json`) |
+| `agy-auth switch [account]` (`sw`) | Switch by number, alias or email, or pick from a list with the latest quota |
 | `agy-auth -` | Switch back to the previous account |
 | `agy-auth auto` (`best`) | Switch to the account with the most quota at risk (`--dry-run`, `--offline`, `--json`) |
-| `agy-auth current` (`whoami`) | Show the account in use (`--refresh`, `--json`) |
-| `agy-auth details [account]` (`info`) | Show everything saved for one account (`--refresh`, `--json`) |
+| `agy-auth current` (`whoami`) | Show the account in use (`--offline`, `--json`) |
+| `agy-auth details [account]` (`info`) | Show everything saved for one account (`--offline`, `--json`) |
 | `agy-auth remove [account...]` | Remove saved accounts |
 | `agy-auth alias \| project \| model <set\|clear>` | Name an account, or pin its GCP project or model |
 | `agy-auth export [file]` / `import <file>` | Back up and restore saved accounts |

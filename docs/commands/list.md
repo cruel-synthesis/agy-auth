@@ -1,6 +1,6 @@
 # list
 
-Show saved accounts, plan and quota.
+Show every account with its plan and latest quota.
 
 ```shell
 agy-auth list [options]
@@ -10,16 +10,22 @@ agy-auth ls [options]
 Options:
 
 - `-a, --active`: Show only the active account
-- `-r, --refresh`: Fetch live plan and quota from Google before showing
-- `-c, --check`: Also verify each account can still sign in (implies `--refresh`)
+- `--offline`: Show saved usage; make no network request
 - `-j, --json`: Output as JSON
 - `-h, --help`: Show this help
 
-A plain `list` makes no network request and shows the last reading saved for
-each account. `--refresh` asks Google for every OAuth account whose reading is
-older than ten minutes, so the whole table is current without switching to each
-account in turn. Accounts that need a fresh sign-in are skipped until you sign
-in again; `--check` asks about them anyway.
+`list` asks Google for the plan and quota of every OAuth account each time, so
+the whole table is current. An account that could not be read shows the reason
+and no numbers:
+
+| Shown | Meaning | What to do |
+|---|---|---|
+| `expired`, `reauth` | Google refused the saved sign-in | Run `agy-auth login` and choose that account |
+| `verify` | Google wants the account verified first | Open the link in `agy-auth details <account>` |
+| `no data` | Google answered without quota data | Try again later |
+| `no answer` | The request failed or took too long | Check your connection |
+
+Saved readings appear only with `--offline`.
 
 Live readings use undocumented Antigravity endpoints and Antigravity's own
 client identity, which Google's Antigravity terms may treat as third-party

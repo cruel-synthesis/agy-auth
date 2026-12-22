@@ -1,7 +1,6 @@
 import { QuotaRefresh } from './quota.js';
-import { RegistryManager, clone, nextTimestamp } from './registry.js';
+import { RegistryManager, clone } from './registry.js';
 import { Account, Registry } from './types.js';
-import { VerificationResult } from './verifier.js';
 
 /** Quota-derived state worth persisting for this account, if any. */
 function hasApplicableQuotaState(refresh: QuotaRefresh): boolean {
@@ -54,18 +53,27 @@ function writeQuotaState(account: Account, refresh: QuotaRefresh): boolean {
 }
 
 /**
- * Apply one quota result to a registry draft under optimistic concurrency: the
- * account must still exist and must not have been touched while the request was
- * in flight.
+ * True while the account still holds the sign-in the reading was taken with. A
+ * rename or a switch in the meantime does not make the reading any less true.
+ */
+function sameSignIn(account: Account, { result, observedToken }: QuotaRefresh): boolean {
+  const stored = account.credentials?.keychainPayload?.token;
+  const observed = observedToken?.token;
+  if (!stored || !observed) return account.updatedAt === result.observedUpdatedAt;
+  return (
+    (stored.refresh_token || stored.access_token) ===
+    (observed.refresh_token || observed.access_token)
+  );
+}
+
+/**
+ * Apply one quota result to a registry draft. `updatedAt` is left alone: a
+ * switch checks it to detect changes to the account, and a reading is not one.
  */
 export function applyQuotaResult(draft: Registry, refresh: QuotaRefresh): boolean {
   const account = draft.accounts.find((a) => a.id === refresh.result.accountId);
   if (!account) return false;
-  if (account.updatedAt !== refresh.result.observedUpdatedAt) return false;
-
-  if (!writeQuotaState(account, refresh)) return false;
-  account.updatedAt = nextTimestamp(account.updatedAt);
-  return true;
+  return sameSignIn(account, refresh) && writeQuotaState(account, refresh);
 }
 
 /**
@@ -82,60 +90,4 @@ export async function applyQuotaResults(
   return registry.mutate((draft) =>
     pending.reduce((applied, refresh) => applied + (applyQuotaResult(draft, refresh) ? 1 : 0), 0)
   );
-}
-
-/**
- * Persist a `list --check` sweep in one locked batch.
- *
- * Status precedence is deterministic: the verifier result lands first, then a
- * decisive quota outcome (success, explicit scope failure, or authentication
- * failure) overrides it. A quota transport or schema failure carries no status,
- * so it can never overwrite a meaningful verifier verdict.
- */
-export async function applyCheckResults(
-  registry: RegistryManager,
-  verifications: Map<string, VerificationResult>,
-  quotas: Map<string, QuotaRefresh>
-): Promise<number> {
-  if (verifications.size === 0 && quotas.size === 0) return 0;
-
-  return registry.mutate((draft) => {
-    let applied = 0;
-
-    for (const account of draft.accounts) {
-      const verification = verifications.get(account.id);
-      const quota = quotas.get(account.id);
-      const verificationFresh =
-        verification !== undefined && account.updatedAt === verification.observedUpdatedAt;
-      const quotaFresh =
-        quota !== undefined && account.updatedAt === quota.result.observedUpdatedAt;
-
-      if (!verificationFresh && !quotaFresh) continue;
-
-      let changed = false;
-      if (verificationFresh && verification) {
-        // `unverified` means the local shape was acceptable but no decisive
-        // remote verdict was available. Keep a stronger existing status.
-        if (
-          verification.status !== 'unverified' ||
-          account.status === 'invalid' ||
-          account.status === 'unknown'
-        ) {
-          account.status = verification.status;
-        }
-        account.verification = verification.verification;
-        changed = true;
-      }
-      if (quotaFresh && quota) {
-        changed = writeQuotaState(account, quota) || changed;
-      }
-
-      if (changed) {
-        account.updatedAt = nextTimestamp(account.updatedAt);
-        applied++;
-      }
-    }
-
-    return applied;
-  });
 }

@@ -5,13 +5,12 @@ import { currentCommand } from '../src/commands/current.js';
 import { detailsCommand } from '../src/commands/details.js';
 import { importCommand } from '../src/commands/import.js';
 import { listCommand } from '../src/commands/list.js';
-import { switchCommand } from '../src/commands/switch.js';
 import { KeychainManager } from '../src/core/keychain.js';
 import { QuotaOptions } from '../src/core/quota.js';
 import { RegistryManager } from '../src/core/registry.js';
 import { Account, Registry } from '../src/core/types.js';
 import { getTableComponents, renderAccountsTable, renderSelectMenu } from '../src/ui/table.js';
-import { TestEnv, installNativeStoreDouble, setupTestEnvironment } from './test-utils.js';
+import { TestEnv, setupTestEnvironment } from './test-utils.js';
 
 const FUTURE_RESET = 4_102_444_800;
 
@@ -45,6 +44,9 @@ function quotaFetch(calls: string[] = []): typeof fetch {
     }
     if (url.includes('loadCodeAssist')) {
       return jsonResponse({ paidTier: { name: 'Google AI Ultra' } });
+    }
+    if (url.includes('oauth2.googleapis.com')) {
+      return jsonResponse({ error: 'invalid_grant' }, 400);
     }
     return new Response('{}', { status: 404 });
   }) as unknown as typeof fetch;
@@ -114,96 +116,7 @@ describe('Plan and quota command behaviour', () => {
     testEnv.cleanup();
   });
 
-  it('makes no network request unless asked to refresh', async () => {
-    seed([oauthAccount()]);
-    const calls: string[] = [];
-    const quotaOptions: QuotaOptions = { fetchFn: quotaFetch(calls) };
-
-    await listCommand({ json: true, quotaOptions });
-    await currentCommand({ json: true, quotaOptions });
-    await detailsCommand('primary', { json: true, quotaOptions });
-
-    expect(calls).toHaveLength(0);
-    for (const payload of output.map((line) => JSON.parse(line))) {
-      expect(payload.data.quotaRefresh).toEqual({ attempted: false, offline: true, accounts: [] });
-    }
-  });
-
-  it('refreshes every OAuth profile whose reading has aged out for list --refresh', async () => {
-    const active = oauthAccount();
-    const stale = oauthAccount({ id: 'oauth2', email: 'stale@example.com', alias: 'stale' });
-    const recent = oauthAccount({
-      id: 'oauth3',
-      email: 'recent@example.com',
-      alias: 'recent',
-      quotaCheckedAt: Date.now(),
-    });
-    const expired = oauthAccount({
-      id: 'oauth4',
-      email: 'expired@example.com',
-      alias: 'expired',
-      status: 'expired',
-    });
-    seed([active, stale, recent, expired], 'oauth1');
-
-    const calls: string[] = [];
-    await listCommand({ refresh: true, json: true, quotaOptions: { fetchFn: quotaFetch(calls) } });
-
-    const payload = JSON.parse(stdout());
-    expect(payload.data.quotaRefresh.attempted).toBe(true);
-    expect(payload.data.quotaRefresh.accounts).toEqual([
-      { accountId: 'oauth1', ok: true },
-      { accountId: 'oauth2', ok: true },
-    ]);
-
-    const stored = new RegistryManager().getAccounts();
-    expect(stored.find((a) => a.id === 'oauth1')?.plan).toBe('Google AI Ultra');
-    expect(stored.find((a) => a.id === 'oauth1')?.rateLimit?.gemini?.rate5h?.usedPercent).toBe(65);
-    // A profile that is not the active one is refreshed too; that is the point.
-    expect(stored.find((a) => a.id === 'oauth2')?.plan).toBe('Google AI Ultra');
-    // A recent reading and a profile awaiting a fresh sign-in are both left alone.
-    expect(stored.find((a) => a.id === 'oauth3')?.plan).toBeUndefined();
-    expect(stored.find((a) => a.id === 'oauth4')?.quotaCheckedAt).toBeUndefined();
-  });
-
-  it('refreshes every selected OAuth profile for list --check and skips other auth types', async () => {
-    const apiKey: Account = {
-      id: 'api1',
-      email: 'api@example.com',
-      authType: 'api-key',
-      status: 'unverified',
-      credentials: { apiKey: 'synthetic-api-key' },
-      createdAt: Date.now() - 1000,
-      updatedAt: Date.now() - 1000,
-    };
-    seed(
-      [
-        oauthAccount(),
-        oauthAccount({ id: 'oauth2', email: 'other@example.com', alias: 'second' }),
-        apiKey,
-      ],
-      'oauth1'
-    );
-
-    const calls: string[] = [];
-    await listCommand({
-      check: true,
-      json: true,
-      quotaOptions: { fetchFn: quotaFetch(calls) },
-    });
-
-    const payload = JSON.parse(stdout());
-    expect(
-      payload.data.quotaRefresh.accounts.map((a: { accountId: string }) => a.accountId)
-    ).toEqual(['oauth1', 'oauth2']);
-
-    const stored = new RegistryManager().getAccounts();
-    expect(stored.find((a) => a.id === 'oauth2')?.plan).toBe('Google AI Ultra');
-    // The API key profile is verified locally as invalid-free but never quota-probed.
-    expect(stored.find((a) => a.id === 'api1')?.quotaCheckedAt).toBeUndefined();
-  });
-
-  it('warns once in human mode and still renders cached data on refresh failure', async () => {
+  it('warns once in human mode and leaves the saved numbers out on refresh failure', async () => {
     seed([
       oauthAccount({
         plan: 'Google AI Ultra',
@@ -220,7 +133,7 @@ describe('Plan and quota command behaviour', () => {
     vi.spyOn(console, 'error').mockImplementation((...args: unknown[]) => {
       errors.push(args.map(String).join(' '));
     });
-    await listCommand({ refresh: true, quotaOptions: { fetchFn: failingFetch } });
+    await listCommand({ quotaOptions: { fetchFn: failingFetch } });
 
     // The warning goes to stderr, leaving the table on stdout to pipe.
     const text = stdout();
@@ -229,7 +142,8 @@ describe('Plan and quota command behaviour', () => {
     expect(warnings).toHaveLength(1);
     expect(warnings[0]).toContain('network or service error');
     expect(text).toContain('GEMINI 5H');
-    expect(text).toContain('80%');
+    expect(text).toContain('no answer');
+    expect(text).not.toContain('80%');
     expect(text).toContain('Ultra');
   });
 
@@ -251,14 +165,12 @@ describe('Plan and quota command behaviour', () => {
     ]);
 
     const calls: string[] = [];
-    await listCommand({ refresh: true, quotaOptions: { fetchFn: quotaFetch(calls), env: {} } });
+    await listCommand({ quotaOptions: { fetchFn: quotaFetch(calls), env: {} } });
 
     // Renewal is attempted with Antigravity's own client, so no client id of the
     // user's own is needed. It fails here, and nothing else is contacted after.
     expect(calls).toEqual(['https://oauth2.googleapis.com/token']);
-    const text = stdout();
-    expect(text).toContain('agy-auth add');
-    expect(text).toContain('Antigravity');
+    expect(stdout()).toContain('agy-auth login');
     expect(new RegistryManager().getAccounts()[0].status).toBe('expired');
   });
 
@@ -266,7 +178,7 @@ describe('Plan and quota command behaviour', () => {
     seed([oauthAccount()]);
     const quotaOptions: QuotaOptions = { fetchFn: quotaFetch() };
 
-    await currentCommand({ refresh: true, quotaOptions });
+    await currentCommand({ quotaOptions });
     let text = stdout();
     expect(text).toContain('Plan:');
     expect(text).toContain('Google AI Ultra');
@@ -275,13 +187,13 @@ describe('Plan and quota command behaviour', () => {
     expect(text).toContain('Quota check:');
 
     output = [];
-    await detailsCommand('primary', { refresh: true, quotaOptions });
+    await detailsCommand('primary', { quotaOptions });
     text = stdout();
     expect(text).toContain('Plan:');
     expect(text).toContain('Gemini week:  -');
 
     output = [];
-    await currentCommand({ refresh: true, json: true, quotaOptions });
+    await currentCommand({ json: true, quotaOptions });
     const currentPayload = JSON.parse(stdout());
     expect(currentPayload.data.account.plan).toBe('Google AI Ultra');
     expect(currentPayload.data.account.rateLimit.gemini.rate5h.usedPercent).toBe(65);
@@ -290,7 +202,7 @@ describe('Plan and quota command behaviour', () => {
     expect(currentPayload.data.quotaRefresh.attempted).toBe(true);
 
     output = [];
-    await detailsCommand('primary', { refresh: true, json: true, quotaOptions });
+    await detailsCommand('primary', { json: true, quotaOptions });
     const detailsPayload = JSON.parse(stdout());
     expect(detailsPayload.data.account.plan).toBe('Google AI Ultra');
     expect(detailsPayload.data.account.credentials).toBeUndefined();
@@ -299,36 +211,11 @@ describe('Plan and quota command behaviour', () => {
 
   it('never leaks credentials through a JSON envelope carrying quota data', async () => {
     seed([oauthAccount()]);
-    await listCommand({ refresh: true, json: true, quotaOptions: { fetchFn: quotaFetch() } });
+    await listCommand({ json: true, quotaOptions: { fetchFn: quotaFetch() } });
     const raw = stdout();
     expect(raw).not.toContain('synthetic-access-token');
     expect(raw).not.toContain('synthetic-refresh-token');
     expect(JSON.parse(raw).data.accounts[0].credentials).toBeUndefined();
-  });
-
-  it('switches from cached data with no network request and no quota rewrite', async () => {
-    const account = oauthAccount({
-      plan: 'Google AI Ultra',
-      rateLimit: {
-        gemini: { rate5h: { usedPercent: 20, windowMinutes: 300, resetsAt: FUTURE_RESET } },
-      },
-      quotaCheckedAt: 1_700_000_000_000,
-    });
-    const second = oauthAccount({ id: 'oauth2', email: 'other@example.com', alias: 'second' });
-    seed([account, second], 'oauth2');
-
-    const nativeStore = installNativeStoreDouble();
-    try {
-      await switchCommand('primary', { json: true });
-
-      const stored = new RegistryManager().getAccounts().find((a) => a.id === 'oauth1');
-      expect(stored?.plan).toBe('Google AI Ultra');
-      expect(stored?.quotaCheckedAt).toBe(1_700_000_000_000);
-      // Switching applies stored credentials to external state; quota refresh does not.
-      expect(nativeStore.stored).not.toBeNull();
-    } finally {
-      nativeStore.restore();
-    }
   });
 
   it('does not touch the Keychain during a quota refresh that rotates a token', async () => {
@@ -371,7 +258,6 @@ describe('Plan and quota command behaviour', () => {
     }) as unknown as typeof fetch;
 
     await currentCommand({
-      refresh: true,
       json: true,
       quotaOptions: { fetchFn, env: { AGY_OAUTH_CLIENT_ID: 'env-client-id' } },
     });
@@ -494,14 +380,14 @@ describe('Quota cache across import', () => {
     );
   }
 
-  function writeExport(account: Account): string {
+  function writeExport(account: Account, version = 2): string {
     const file = path.join(testEnv.dir, 'export.json');
     fs.writeFileSync(
       file,
       JSON.stringify({
         kind: 'agy-auth-export',
-        formatVersion: 2,
-        registrySchemaVersion: 2,
+        formatVersion: version,
+        registrySchemaVersion: version,
         exportedAt: new Date().toISOString(),
         includesSecrets: false,
         accounts: [account],
@@ -550,5 +436,31 @@ describe('Quota cache across import', () => {
     expect(stored.quotaCheckedAt).toBe(3_000_000_000_000);
     // A status recorded elsewhere is never trusted across an import.
     expect(stored.status).toBe('unverified');
+  });
+
+  it('takes the record of where a sign-in came from together with the sign-in', async () => {
+    seedOne(oauthAccount({ credentialSource: 'custom-client', oauthClientId: 'my-client' }));
+
+    // Without credentials in the file, both stay as they are.
+    await importCommand(
+      writeExport(
+        { ...oauthAccount({ credentialSource: 'antigravity' }), credentials: undefined },
+        3
+      ),
+      { overwrite: true, json: true }
+    );
+    expect(new RegistryManager().getAccounts()[0]).toMatchObject({
+      credentialSource: 'custom-client',
+      oauthClientId: 'my-client',
+    });
+
+    // Google renews a sign-in only for the client that made it.
+    await importCommand(writeExport(oauthAccount({ credentialSource: 'antigravity' }), 3), {
+      overwrite: true,
+      json: true,
+    });
+    const stored = new RegistryManager().getAccounts()[0];
+    expect(stored.credentialSource).toBe('antigravity');
+    expect(stored.oauthClientId).toBeUndefined();
   });
 });

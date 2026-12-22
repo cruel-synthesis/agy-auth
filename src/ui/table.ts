@@ -3,11 +3,13 @@ import { Account, needsSignIn } from '../core/types.js';
 import {
   NO_ACCOUNTS,
   QuotaCell,
+  UsageFailures,
   blockingStatusLabel,
   formatAccountShort,
   formatPlan,
   formatQuotaCell,
   formatTimeAgo,
+  usageFailureLabel,
 } from './format.js';
 import { colors, quotaColor } from './theme.js';
 
@@ -126,6 +128,8 @@ const COLUMN_DROP_ORDER: ColumnKey[] = [
 const MIN_ACCOUNT_WIDTH = 10;
 const MAX_PLAN_WIDTH = 20;
 const COLUMN_SEPARATOR_WIDTH = 2;
+/** Picker lines around the rows: message, header, help, and the cursor's own line. */
+const MENU_FRAME_LINES = 7;
 /** Below this the table degrades to account names only. */
 const NARROW_FALLBACK_WIDTH = 24;
 
@@ -143,7 +147,8 @@ export function terminalWidth(override?: number): number {
 export function getTableComponents(
   accounts: Account[],
   activeAccountId: string | null,
-  maxWidthOverride?: number
+  maxWidthOverride?: number,
+  failures?: UsageFailures
 ): TableComponents {
   const termWidth = terminalWidth(maxWidthOverride);
   const idxWidth = Math.max(2, String(accounts.length).length);
@@ -180,12 +185,21 @@ export function getTableComponents(
     // is the more actionable fact, and an unusable account rarely has a plan.
     const blocked = blockingStatusLabel(acc.status);
 
+    // A failed live reading leaves the row without numbers: the saved ones are
+    // old, and would look like the answer.
+    const failure = failures?.get(acc.id);
+    const rateLimit = failure ? undefined : acc.rateLimit;
+    const failureLabel = failure ? usageFailureLabel(failure) : '-';
+
     const cells: Record<ColumnKey, Cell> = {
       plan: blocked ? { text: blocked, isError: true } : { text: formatPlan(acc), isError: false },
-      gemini5h: formatQuotaCell(acc.rateLimit?.gemini?.rate5h, nowMs),
-      geminiWk: formatQuotaCell(acc.rateLimit?.gemini?.rateWeekly, nowMs),
-      claude5h: formatQuotaCell(acc.rateLimit?.claude?.rate5h, nowMs),
-      claudeWk: formatQuotaCell(acc.rateLimit?.claude?.rateWeekly, nowMs),
+      gemini5h:
+        failureLabel === '-'
+          ? formatQuotaCell(rateLimit?.gemini?.rate5h, nowMs)
+          : { text: failureLabel, isError: true },
+      geminiWk: formatQuotaCell(rateLimit?.gemini?.rateWeekly, nowMs),
+      claude5h: formatQuotaCell(rateLimit?.claude?.rate5h, nowMs),
+      claudeWk: formatQuotaCell(rateLimit?.claude?.rateWeekly, nowMs),
       last: { text: formatTimeAgo(acc.lastUsedAt), isError: false },
     };
 
@@ -287,7 +301,8 @@ export function getTableComponents(
 export function renderAccountsTable(
   accounts: Account[],
   activeAccountId: string | null,
-  maxWidthOverride?: number
+  maxWidthOverride?: number,
+  failures?: UsageFailures
 ): string {
   if (accounts.length === 0) {
     return `\n  ${NO_ACCOUNTS}\n`;
@@ -296,23 +311,15 @@ export function renderAccountsTable(
   const { headerLine, dividerLine, rows } = getTableComponents(
     accounts,
     activeAccountId,
-    maxWidthOverride
+    maxWidthOverride,
+    failures
   );
   const rowLines = rows.map((r) => r.coloredText);
 
-  // A session to renew comes first: until then its quota cannot be read anyway.
-  const oauth = accounts.filter((a) => a.authType === 'oauth');
-  const hasExpired = oauth.some(needsSignIn);
-  const hasUncachedQuota = oauth.some(
-    (a) => !needsSignIn(a) && (!a.rateLimit || Object.keys(a.rateLimit).length === 0)
-  );
-
-  let hintLine = '';
-  if (hasExpired) {
-    hintLine = `\n  ${colors.dim("Hint: To renew an account that needs a sign-in, sign in to it through Antigravity, then run 'agy-auth add'.")}\n`;
-  } else if (hasUncachedQuota) {
-    hintLine = `\n  ${colors.dim("Hint: Run 'agy-auth list --check' to fetch live quota over the network.")}\n`;
-  }
+  const needsRenewal = accounts.some((a) => a.authType === 'oauth' && needsSignIn(a));
+  const hintLine = needsRenewal
+    ? `\n  ${colors.dim('To renew an account that needs a sign-in, run `agy-auth login`.')}\n`
+    : '';
 
   return `\n${headerLine}\n${dividerLine}\n${rowLines.join('\n')}\n${hintLine}`;
 }
@@ -323,21 +330,32 @@ export function renderSelectMenu(
   selectedIndex: number,
   typedBuffer: string,
   message = 'Select account to activate:',
-  maxWidthOverride?: number
+  maxWidthOverride?: number,
+  failures?: UsageFailures,
+  terminalRows = Number.POSITIVE_INFINITY
 ): string {
+  const width = terminalWidth(maxWidthOverride);
   const { headerLine, dividerLine, rows } = getTableComponents(
     accounts,
     activeAccountId,
-    maxWidthOverride
+    maxWidthOverride,
+    failures
   );
 
   const lines: string[] = [];
-  lines.push(message);
+  lines.push(truncateToWidth(message, width));
   lines.push('');
   lines.push(headerLine);
   lines.push(dividerLine);
 
-  for (let i = 0; i < rows.length; i++) {
+  // The picker redraws by moving the cursor up over its last frame, which only
+  // works while the whole frame is on screen. Longer lists scroll instead.
+  const visible = Math.min(rows.length, Math.max(1, terminalRows - MENU_FRAME_LINES));
+  const first = Math.min(
+    Math.max(0, selectedIndex - Math.floor(visible / 2)),
+    rows.length - visible
+  );
+  for (let i = first; i < first + visible; i++) {
     const r = rows[i];
     if (i !== selectedIndex) {
       lines.push(r.coloredText);
@@ -348,12 +366,12 @@ export function renderSelectMenu(
   }
 
   lines.push('');
-  const helpText = '↑/↓ or j/k to move · Enter to select · Esc to cancel';
-  if (typedBuffer) {
-    lines.push(`  ${colors.dim(helpText)}  ${colors.dim(`(Type: ${typedBuffer})`)}`);
-  } else {
-    lines.push(`  ${colors.dim(helpText)}`);
-  }
+  const helpText = [
+    ...(typedBuffer ? [`Typed: ${typedBuffer}`] : []),
+    ...(visible < rows.length ? [`${selectedIndex + 1} of ${rows.length}`] : []),
+    '↑/↓ or j/k to move · Enter to select · Esc to cancel',
+  ].join(' · ');
+  lines.push(colors.dim(truncateToWidth(`  ${helpText}`, width)));
 
   return lines.join('\n');
 }

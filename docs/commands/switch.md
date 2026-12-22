@@ -1,6 +1,6 @@
 # switch
 
-Switch to a saved account (makes no network request).
+Switch to a saved account, or pick one from a list with everyone's latest quota.
 
 ```shell
 agy-auth switch [options] [query]
@@ -14,10 +14,18 @@ Arguments:
 
 Options:
 
+- `--offline`: Show saved usage in the account picker; make no network request
 - `-j, --json`: Output as JSON
 - `-h, --help`: Show this help
 
-A switch replaces Antigravity's signed-in session. In Antigravity's settings it
+With no query, `switch` reads live plan and quota for every OAuth account, then
+opens the picker. Move with the arrow keys, or type a number or part of a name.
+With a query or `-`, it switches at once and reads no quota.
+
+A switch replaces Antigravity's signed-in session. If Antigravity holds a sign-in
+that agy-auth has not saved, agy-auth asks Google whose it is and saves it first.
+If that fails, the switch still goes ahead and warns that the old sign-in was not
+saved. In Antigravity's settings it
 writes only the account's own Google Cloud project and location, and a model if
 one was saved with `model set`; every other setting stays as it is and is shared
 by all accounts.

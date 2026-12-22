@@ -1,6 +1,4 @@
 import { AccountNotFoundError, AmbiguousSelectorError, UsageError } from '../core/errors.js';
-import { applyQuotaResults } from '../core/quota-apply.js';
-import { QuotaOptions, QuotaRefreshSummary, summarizeQuotaRefresh } from '../core/quota.js';
 import { RegistryManager } from '../core/registry.js';
 import { Account, sanitizeAccount } from '../core/types.js';
 import {
@@ -15,16 +13,16 @@ import {
   quotaSummaryLines,
 } from '../ui/format.js';
 import { colors } from '../ui/theme.js';
-import { promptSelectAccount } from '../ui/tui.js';
-import { refreshQuota } from './refresh.js';
+import {
+  UsageOptions,
+  UsageRefresh,
+  pickAccount,
+  printWarning,
+  refreshUsage,
+  withCurrentUsage,
+} from './refresh.js';
 
-interface DetailsOptions {
-  json?: boolean;
-  refresh?: boolean;
-  quotaOptions?: QuotaOptions;
-}
-
-function renderAccountDetails(account: Account, isActive: boolean): void {
+function renderAccountDetails(account: Account, isActive: boolean, usage: UsageRefresh): void {
   const activeBadge = isActive ? colors.green(' (Active Account)') : '';
   const lines = [
     detailLine('Account', `${colors.cyanBold(formatAccountShort(account))}${activeBadge}`),
@@ -38,22 +36,17 @@ function renderAccountDetails(account: Account, isActive: boolean): void {
       'Model',
       `${account.model || colors.dim('Not set')}${account.reasoningEffort ? ` [Effort: ${account.reasoningEffort}]` : ''}`
     ),
-    ...quotaSummaryLines(account),
+    ...quotaSummaryLines(account, {
+      failed: usage.failures.has(account.id),
+      verifyUrl: usage.verifyUrls.get(account.id),
+    }),
   ];
   if (account.lastUsedAt) lines.push(detailLine('Last active', formatTimeAgo(account.lastUsedAt)));
   lines.push(detailLine('Added', formatDay(new Date(account.createdAt))));
-  if (account.verification) {
-    lines.push(
-      detailLine(
-        'Verification',
-        `Checked ${formatTimeAgo(account.verification.checkedAt)} (${account.verification.source}) - ${account.verification.message || 'OK'}`
-      )
-    );
-  }
   console.log(lines.join('\n'));
 }
 
-export async function detailsCommand(query?: string, options: DetailsOptions = {}): Promise<void> {
+export async function detailsCommand(query?: string, options: UsageOptions = {}): Promise<void> {
   const registry = new RegistryManager();
   const accounts = registry.getAccounts();
   const active = registry.getActiveAccount();
@@ -62,7 +55,7 @@ export async function detailsCommand(query?: string, options: DetailsOptions = {
     if (options.json) {
       printJsonResult('details', {
         account: null,
-        quotaRefresh: summarizeQuotaRefresh(!options.refresh, []),
+        quotaRefresh: (await refreshUsage(registry, [], options)).summary,
       });
       return;
     }
@@ -70,7 +63,9 @@ export async function detailsCommand(query?: string, options: DetailsOptions = {
     return;
   }
 
-  let target: Account | null = null;
+  let target: Account;
+  // Set when a picker has already read the account's live usage.
+  let usage: UsageRefresh | undefined;
 
   if (query?.trim()) {
     const matches = registry.findAccounts(query);
@@ -84,12 +79,14 @@ export async function detailsCommand(query?: string, options: DetailsOptions = {
           matches.map((m) => m.alias || m.email)
         );
       }
-      target = await promptSelectAccount(
+      const picked = await pickAccount(
+        registry,
         matches,
-        active?.id || null,
-        `Multiple accounts matched '${query}'. Select one:`
+        `Multiple accounts matched '${query}'. Select one:`,
+        options
       );
-      if (!target) return;
+      if (!picked) return;
+      ({ account: target, usage } = picked);
     } else {
       target = matches[0];
     }
@@ -99,23 +96,19 @@ export async function detailsCommand(query?: string, options: DetailsOptions = {
     }
     target = active;
   } else {
-    target = await promptSelectAccount(
+    const picked = await pickAccount(
+      registry,
       accounts,
-      active?.id || null,
-      'Select account to view details:'
+      'Select account to view details:',
+      options
     );
-    if (!target) return;
+    if (!picked) return;
+    ({ account: target, usage } = picked);
   }
 
-  const offline = !options.refresh;
-  let quotaSummary: QuotaRefreshSummary = summarizeQuotaRefresh(offline, []);
-  let warning: string | undefined;
-
-  if (!offline) {
-    const refresh = await refreshQuota([target], options.quotaOptions);
-    quotaSummary = refresh.summary;
-    warning = refresh.warning;
-    await applyQuotaResults(registry, refresh.refreshes);
+  if (!usage) {
+    usage = await refreshUsage(registry, [target], options);
+    printWarning(options.json ? undefined : usage.warning);
     target = registry.findAccount(target.id) || target;
   }
 
@@ -123,15 +116,12 @@ export async function detailsCommand(query?: string, options: DetailsOptions = {
 
   if (options.json) {
     printJsonResult('details', {
-      account: sanitizeAccount(target),
+      account: sanitizeAccount(withCurrentUsage(target, usage)),
       isActive,
-      quotaRefresh: quotaSummary,
+      quotaRefresh: usage.summary,
     });
     return;
   }
 
-  if (warning) {
-    console.error(colors.yellow(`Warning: ${warning}`));
-  }
-  renderAccountDetails(target, isActive);
+  renderAccountDetails(target, isActive, usage);
 }

@@ -94,6 +94,9 @@ describe('Interactive Login, Sync, and Remove Commands with Prompt Mocking', () 
     expect(() => checkAlias('invalid spaces')).toThrow(UsageError);
     // The rule names the first character, which `_x` breaks without being otherwise wrong.
     expect(() => checkAlias('_x')).toThrow(/starting with a letter or digit/);
+    // `switch 2` means the second row, so an alias "2" could never be reached.
+    expect(() => checkAlias('2')).toThrow(/selects an account by its row/);
+    expect(() => checkAlias('2nd')).not.toThrow();
 
     expect(validateEmailInput('valid@example.com')).toBe(true);
     expect(typeof validateEmailInput('invalid')).toBe('string');

@@ -13,9 +13,12 @@ Arguments:
 
 Options:
 
-- `-r, --refresh`: Fetch live plan and quota from Google before showing
+- `--offline`: Show saved usage; make no network request
 - `-j, --json`: Output as JSON
 - `-h, --help`: Show this help
 
 With no query, `details` opens the account picker in a terminal, and shows the
 account in use otherwise.
+
+Plan and quota are read from Google each time. If Google wants the account
+verified before it answers, `details` shows the link to Google's page.

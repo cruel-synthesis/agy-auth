@@ -1,5 +1,3 @@
-import { applyQuotaResults } from '../core/quota-apply.js';
-import { QuotaOptions, QuotaRefreshSummary, summarizeQuotaRefresh } from '../core/quota.js';
 import { RegistryManager } from '../core/registry.js';
 import { sanitizeAccount } from '../core/types.js';
 import {
@@ -13,26 +11,23 @@ import {
   quotaSummaryLines,
 } from '../ui/format.js';
 import { colors } from '../ui/theme.js';
-import { refreshQuota } from './refresh.js';
+import { UsageOptions, printWarning, refreshUsage, withCurrentUsage } from './refresh.js';
 
-interface CurrentOptions {
-  json?: boolean;
-  refresh?: boolean;
-  quotaOptions?: QuotaOptions;
-}
-
-export async function currentCommand(options: CurrentOptions = {}): Promise<void> {
+export async function currentCommand(options: UsageOptions = {}): Promise<void> {
   const registry = new RegistryManager();
-  let active = registry.getActiveAccount();
+  const saved = registry.getActiveAccount();
+  const usage = await refreshUsage(registry, saved ? [saved] : [], options);
+  const active = registry.getActiveAccount();
+
+  if (options.json) {
+    printJsonResult('current', {
+      account: active ? sanitizeAccount(withCurrentUsage(active, usage)) : null,
+      quotaRefresh: usage.summary,
+    });
+    return;
+  }
 
   if (!active) {
-    if (options.json) {
-      printJsonResult('current', {
-        account: null,
-        quotaRefresh: summarizeQuotaRefresh(!options.refresh, []),
-      });
-      return;
-    }
     console.log(
       registry.getAccounts().length === 0
         ? NO_ACCOUNTS
@@ -41,43 +36,23 @@ export async function currentCommand(options: CurrentOptions = {}): Promise<void
     return;
   }
 
-  const offline = !options.refresh;
-  let quotaSummary: QuotaRefreshSummary = summarizeQuotaRefresh(offline, []);
-  let warning: string | undefined;
-
-  if (!offline) {
-    const refresh = await refreshQuota([active], options.quotaOptions);
-    quotaSummary = refresh.summary;
-    warning = refresh.warning;
-    await applyQuotaResults(registry, refresh.refreshes);
-    active = registry.getActiveAccount() || active;
-  }
-
-  if (options.json) {
-    printJsonResult('current', {
-      account: sanitizeAccount(active),
-      quotaRefresh: quotaSummary,
-    });
-    return;
-  }
-
-  if (warning) {
-    console.error(colors.yellow(`Warning: ${warning}`));
-  }
-
+  printWarning(usage.warning);
   const lines = [
     detailLine('Account', colors.bold(colors.green(formatAccountShort(active)))),
     detailLine('Auth method', formatAuthType(active.authType)),
     detailLine('Status', formatStatus(active.status, true)),
-    ...quotaSummaryLines(active),
+    ...quotaSummaryLines(active, {
+      failed: usage.failures.has(active.id),
+      verifyUrl: usage.verifyUrls.get(active.id),
+    }),
   ];
   if (active.lastUsedAt) lines.push(detailLine('Last active', formatTimeAgo(active.lastUsedAt)));
   console.log(lines.join('\n'));
 
-  // Project, model and verification detail are configuration rather than
+  // Project and model are configuration rather than
   // status, so they live in `details`. Point there only when this account
   // actually carries some, otherwise the hint is noise.
-  if (active.gcpProject || active.model || active.verification) {
-    console.log(colors.dim('\nRun `agy-auth details` for project, model and verification.'));
+  if (active.gcpProject || active.model) {
+    console.log(colors.dim('\nRun `agy-auth details` for project and model.'));
   }
 }

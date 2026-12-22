@@ -124,7 +124,7 @@ describe('Built CLI Integration and Concurrency', () => {
 
   it('outputs structured JSON error on invalid usage and keeps stderr silent in JSON mode', () => {
     // An option the command does not take is a usage error (exit code 2)
-    const badFlagsRes = runCli(['list', '--offline', '--json']);
+    const badFlagsRes = runCli(['list', '--refresh', '--json']);
     expect(badFlagsRes.status).toBe(2);
     expect(badFlagsRes.stderr).toBe('');
     const badFlagsJson = JSON.parse(badFlagsRes.stdout);

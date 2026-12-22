@@ -54,6 +54,18 @@ export function isNewer(a: string, b: string): boolean {
   return false;
 }
 
+/** `brew upgrade` exits 0 when it had nothing newer, so look at what it installed. */
+function homebrewHas(installPath: string, version: string): boolean {
+  const marker = '/Cellar/agy-auth/';
+  const cellar = installPath.slice(0, installPath.indexOf(marker) + marker.length);
+  try {
+    // A rebuilt formula adds a revision to its folder name, as in 0.2.0_1.
+    return fs.readdirSync(cellar).some((name) => name.split('_')[0] === version);
+  } catch {
+    return false;
+  }
+}
+
 function runPackageManager(command: string, args: string[]): number {
   assertNativeAllowed(`${command} ${args[0]}`);
   // npm is a .cmd script on Windows, which only a shell can start.
@@ -134,6 +146,13 @@ export async function updateCommand(
   if (status !== 0) {
     throw new CliError(
       `The update did not finish: \`${shown}\` exited with ${status}.`,
+      'update_failed'
+    );
+  }
+  if (method === 'homebrew' && !homebrewHas(installPath, latest)) {
+    throw new CliError(
+      `Homebrew did not install agy-auth ${latest}: its formula is still at an older version. ` +
+        'Run `brew update`, then `agy-auth update` again.',
       'update_failed'
     );
   }

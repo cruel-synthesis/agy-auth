@@ -31,7 +31,7 @@ Three version numbers appear in this project and they are independent: the regis
 4. **Account Configuration**:
    First-class fields for `alias`, `gcpProject`, `gcpLocation`, `model`, `reasoningEffort`, and optional `verification` timestamps.
 5. **Validated Plan and Quota Cache**:
-   Optional `plan`, `rateLimit`, and `quotaCheckedAt` fields hold the cached result of the last successful live quota fetch. `rateLimit` is restricted to the `gemini` and `claude` families and the 5-hour and weekly windows, with `usedPercent` bounded to `0..100`.
+   Optional `plan`, `rateLimit`, and `quotaCheckedAt` fields hold the last successful live quota reading, shown with `--offline`. `rateLimit` is restricted to the `gemini` and `claude` families and the 5-hour and weekly windows, with `usedPercent` bounded to `0..100`.
 6. **Standardized Backup & Export**:
    Export format `3` (`kind: 'agy-auth-export'`). `agy-auth import` also accepts format `2`, converting it as it reads. The file you import is never written back.
 

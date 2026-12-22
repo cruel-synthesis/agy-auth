@@ -5,20 +5,17 @@ import {
   CliError,
   UsageError,
 } from '../core/errors.js';
+import { saveLiveSession } from '../core/keychain-import.js';
 import { RegistryManager } from '../core/registry.js';
 import { Switcher } from '../core/switcher.js';
 import { Account, needsSignIn } from '../core/types.js';
 import { formatAccountShort, NO_ACCOUNTS, printJsonResult } from '../ui/format.js';
 import { colors } from '../ui/theme.js';
-import { promptSelectAccount } from '../ui/tui.js';
+import { UsageOptions, pickAccount } from './refresh.js';
 
-interface SwitchOptions {
-  json?: boolean;
-}
-
-export async function switchCommand(query?: string, options: SwitchOptions = {}): Promise<void> {
+export async function switchCommand(query?: string, options: UsageOptions = {}): Promise<void> {
   const registry = new RegistryManager();
-  const { accounts, activeAccountId } = registry.getRegistry();
+  const accounts = registry.getAccounts();
 
   if (accounts.length === 0) {
     throw new CliError(NO_ACCOUNTS, 'no_accounts');
@@ -44,12 +41,14 @@ export async function switchCommand(query?: string, options: SwitchOptions = {})
           matches.map((m) => m.alias || m.email)
         );
       }
-      target = await promptSelectAccount(
+      const picked = await pickAccount(
+        registry,
         matches,
-        activeAccountId,
-        `Multiple accounts matched '${query}'. Select one:`
+        `Multiple accounts matched '${query}'. Select one:`,
+        options
       );
-      if (!target) return;
+      if (!picked) return;
+      target = picked.account;
     } else {
       target = matches[0];
     }
@@ -58,17 +57,23 @@ export async function switchCommand(query?: string, options: SwitchOptions = {})
       'Account selector required in non-interactive mode. Usage: agy-auth switch <account>'
     );
   } else {
-    target = await promptSelectAccount(accounts, activeAccountId, 'Select account to activate:');
-    if (!target) return;
+    const picked = await pickAccount(registry, accounts, 'Select account to activate:', options);
+    if (!picked) return;
+    target = picked.account;
   }
 
+  // Only a Google account replaces Antigravity's sign-in.
+  const unsaved =
+    target.authType === 'oauth'
+      ? await saveLiveSession(registry, options.quotaOptions?.fetchFn)
+      : undefined;
   const result = Switcher.switchAccount(target);
   // Switching is still allowed: the user may be about to sign in again.
-  const warnings = [...(result.warnings ?? [])];
+  const warnings = [...(unsaved ? [unsaved] : []), ...(result.warnings ?? [])];
   if (needsSignIn(result.currentAccount)) {
     warnings.push(
       result.currentAccount.authType === 'oauth'
-        ? `${formatAccountShort(result.currentAccount)} needs a sign-in; sign in to it through Antigravity, then run \`agy-auth add\`.`
+        ? `${formatAccountShort(result.currentAccount)} needs a sign-in; run \`agy-auth login\` to renew it, then switch to it again.`
         : `${formatAccountShort(result.currentAccount)} was rejected; add it again with a working credential.`
     );
   }

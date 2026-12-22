@@ -1,4 +1,5 @@
 import EventEmitter from 'node:events';
+import { stripVTControlCharacters } from 'node:util';
 import { describe, expect, it } from 'vitest';
 import { CancellationError, UsageError } from '../src/core/errors.js';
 import { Account } from '../src/core/types.js';
@@ -167,5 +168,64 @@ describe('TUI Account Picker', () => {
     await expect(promptPromise).rejects.toThrow(CancellationError);
     expect(input.rawMode).toBe(false);
     expect(output.written.some((w) => w.includes('\x1b[?25h'))).toBe(true);
+  });
+
+  describe('with many accounts or a small terminal', () => {
+    const many: Account[] = Array.from({ length: 12 }, (_, i) => ({
+      id: `acc_${i + 1}`,
+      email: `user${String.fromCharCode(97 + i)}@example.com`,
+      authType: 'oauth',
+      status: 'valid',
+      createdAt: 1,
+      updatedAt: 1,
+    }));
+
+    function open(size: { rows?: number; columns?: number } = {}) {
+      const input = new MockStream();
+      const output = Object.assign(new MockStream(), size);
+      const result = promptSelectAccount(many, 'acc_1', 'Select account to activate:', {
+        input: input as unknown as NodeJS.ReadStream,
+        output: output as unknown as NodeJS.WriteStream,
+        maxWidthOverride: size.columns,
+      });
+      const press = (text: string, name = text) => input.emit('keypress', text, { name });
+      const frame = () => stripVTControlCharacters(output.written.at(-1) ?? '');
+      return { result, press, frame };
+    }
+
+    it('never draws more lines than the terminal has, and keeps the choice in view', async () => {
+      const { result, press, frame } = open({ rows: 12, columns: 80 });
+      for (let i = 0; i < 12; i++) {
+        // The frame ends with a newline, so the cursor needs a line of its own.
+        expect(frame().split('\n').length).toBeLessThanOrEqual(12);
+        expect(frame()).toContain(many[i].email);
+        press('', 'down');
+      }
+      press('\r', 'return');
+      expect((await result)?.id).toBe('acc_1');
+    });
+
+    it('keeps every line inside a narrow terminal, so redrawing stays in place', async () => {
+      const { result, press, frame } = open({ rows: 40, columns: 30 });
+      for (const line of frame().split('\n')) expect(line.length).toBeLessThanOrEqual(30);
+      press('', 'escape');
+      expect(await result).toBeNull();
+    });
+
+    it('selects by a two-digit number', async () => {
+      const { result, press } = open();
+      press('1');
+      press('2');
+      press('\r', 'return');
+      expect((await result)?.id).toBe('acc_12');
+    });
+
+    it('starts over when the digits typed so far name no account', async () => {
+      const { result, press } = open();
+      press('3');
+      press('5');
+      press('\r', 'return');
+      expect((await result)?.id).toBe('acc_5');
+    });
   });
 });

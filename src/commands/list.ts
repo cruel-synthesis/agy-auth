@@ -1,73 +1,47 @@
-import { applyCheckResults, applyQuotaResults } from '../core/quota-apply.js';
-import { QuotaOptions, summarizeQuotaRefresh } from '../core/quota.js';
 import { RegistryManager } from '../core/registry.js';
 import { type Registry, sanitizeAccounts } from '../core/types.js';
-import { Verifier } from '../core/verifier.js';
+import { printJsonResult } from '../ui/format.js';
 import { renderAccountsTable } from '../ui/table.js';
 import { colors } from '../ui/theme.js';
-import { refreshQuota, selectStale } from './refresh.js';
-import { printJsonResult } from '../ui/format.js';
+import { UsageOptions, printWarning, refreshUsage, withCurrentUsage } from './refresh.js';
 
-interface ListOptions {
+interface ListOptions extends UsageOptions {
   active?: boolean;
-  check?: boolean;
-  json?: boolean;
-  refresh?: boolean;
-  quotaOptions?: QuotaOptions;
 }
 
 export async function listCommand(options: ListOptions): Promise<void> {
   const registry = new RegistryManager();
   const visible = (reg: Registry) =>
     options.active ? reg.accounts.filter((a) => a.id === reg.activeAccountId) : reg.accounts;
-  const accounts = visible(registry.getRegistry());
 
-  let quotaSummary = summarizeQuotaRefresh(!options.refresh, []);
-  let warning: string | undefined;
+  const usage = await refreshUsage(registry, visible(registry.getRegistry()), options);
 
-  if (options.check && accounts.length > 0) {
-    if (!options.json) {
-      console.log('Verifying accounts...');
-    }
-    const verifications = await Verifier.verifyAccounts(accounts);
-    const refresh = await refreshQuota(accounts, options.quotaOptions);
-    quotaSummary = refresh.summary;
-    warning = refresh.warning;
-
-    const quotas = new Map(refresh.refreshes.map((r) => [r.result.accountId, r]));
-    await applyCheckResults(registry, verifications, quotas);
-  } else if (options.refresh && accounts.length > 0) {
-    const refresh = await refreshQuota(selectStale(accounts), options.quotaOptions);
-    quotaSummary = refresh.summary;
-    warning = refresh.warning;
-    await applyQuotaResults(registry, refresh.refreshes);
-  }
-
-  // Reload fresh accounts for display
-  const freshRegistry = registry.getRegistry();
-  const displayAccounts = visible(freshRegistry);
+  // Re-read: the refresh has just saved what it found.
+  const fresh = registry.getRegistry();
+  const accounts = visible(fresh);
 
   if (options.json) {
     printJsonResult('list', {
-      activeAccountId: freshRegistry.activeAccountId,
-      total: displayAccounts.length,
-      accounts: sanitizeAccounts(displayAccounts),
-      quotaRefresh: quotaSummary,
+      activeAccountId: fresh.activeAccountId,
+      total: accounts.length,
+      accounts: sanitizeAccounts(accounts.map((a) => withCurrentUsage(a, usage))),
+      quotaRefresh: usage.summary,
     });
     return;
   }
 
   // An --active filter matching nothing is not an empty registry, and the table
   // renderer sees only the filtered list, so it reports one as the other.
-  if (options.active && displayAccounts.length === 0 && freshRegistry.accounts.length > 0) {
+  if (options.active && accounts.length === 0 && fresh.accounts.length > 0) {
     console.log(
       `\n  No active account. Run ${colors.cyan('agy-auth switch <account>')} to select one.\n`
     );
     return;
   }
 
-  if (warning) {
-    console.error(colors.yellow(`  Warning: ${warning}`));
+  printWarning(usage.warning);
+  console.log(renderAccountsTable(accounts, fresh.activeAccountId, undefined, usage.failures));
+  if (options.offline && accounts.length > 0) {
+    console.log(colors.dim('  Saved usage. Run without --offline for the latest.\n'));
   }
-  console.log(renderAccountsTable(displayAccounts, freshRegistry.activeAccountId));
 }

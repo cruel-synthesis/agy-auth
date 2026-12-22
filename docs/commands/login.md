@@ -20,4 +20,8 @@ Set `AGY_OAUTH_CLIENT_ID` (and `AGY_OAUTH_CLIENT_SECRET` if your client needs
 one) to use a client of your own instead; Google's individual tier answers only
 Antigravity's, so an account added that way reports no plan and no quota.
 
+To renew an account, run `login` and choose the same Google account. If it is the
+account in use, run `agy-auth switch <account>` afterwards to give Antigravity the
+new sign-in.
+
 To add the account already signed in to Antigravity, run `agy-auth add`.
